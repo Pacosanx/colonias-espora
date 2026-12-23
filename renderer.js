@@ -114,7 +114,7 @@ function render(target,n,padding=0){
       const a=hash(j,3,state.seed)*Math.PI*2+rot,dist=hairy?.50+hash(j,7,state.seed)*.53:Math.sqrt(hash(j,7,state.seed)),deform=1+(state.irregularity??0)/100*.15*(Math.sin((a-rot)*7+state.seed)+.4*Math.sin((a-rot)*13));
       const x=cx+Math.cos(a)*r*dist*deform,y=cy+Math.sin(a)*r*dist*deform;
       const dir=a+(hash(j,11,state.seed)-.5)*(hairy?.75:1.7),len=r*((hairy?.035:.015)+hash(j,13,state.seed)*(hairy?.19:.09)),bend=(hash(j,17,state.seed)-.5)*len;
-      fc.globalAlpha=(.05+hash(j,19,state.seed)*(hairy?.26:.28))*strength*(1-Math.min(dist,1)*.4);fc.lineWidth=Math.max(.25,scale*(.18+hash(j,23,state.seed)*.6));
+      const fiberWeight=(state.fiberWeight??100)/100;fc.globalAlpha=clamp((.05+hash(j,19,state.seed)*(hairy?.26:.28))*strength*(1-Math.min(dist,1)*.4)*fiberWeight);fc.lineWidth=Math.max(.25,scale*(.18+hash(j,23,state.seed)*.6)*fiberWeight);
       fc.beginPath();fc.moveTo(x,y);fc.quadraticCurveTo(x+Math.cos(dir)*len*.5-Math.sin(dir)*bend,y+Math.sin(dir)*len*.5+Math.cos(dir)*bend,x+Math.cos(dir)*len,y+Math.sin(dir)*len);fc.stroke();
      }
     }else{
@@ -137,4 +137,3 @@ function render(target,n,padding=0){
  else if(state.shape==='band'){for(let i=0;i<19;i++)element(n*(.04+i*.051),n*(.5+(hash(i,12,state.seed)-.5)*.10),r*(.08+hash(i,7,state.seed)*.24),i%5===0?1.7:1,i,[colors[i%3],colors[(i+1)%3],colors[(i+2)%3]])}
  else {const aspect=1+state.elongation/50,fit=padding?1:Math.max(1,state.size/100*.53*aspect);element(n/2,n/2,state.shape==='capsule'?r*.53/fit:r,state.shape==='capsule'?aspect:1);}
 }
-

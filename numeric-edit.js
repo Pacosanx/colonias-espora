@@ -10,6 +10,5 @@ for(const output of document.querySelectorAll('output')){
  output.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();open()});output.addEventListener('keydown',event=>{if(event.target===output&&(event.key==='Enter'||event.key===' ')){event.preventDefault();open()}});
 }
 // Una edición directa inicia una nueva referencia para los controles generales.
-for(const eventName of ['input','change'])document.addEventListener(eventName,event=>{if(!event.target.closest('#compositionTools')||event.target.id==='format')pieceBaseline=null;},{capture:true});
+for(const eventName of ['input','change'])document.addEventListener(eventName,event=>{if(!event.target.closest('#compositionTools,#canvasTools')||event.target.id==='format')pieceBaseline=null;},{capture:true});
 document.addEventListener('click',event=>{const button=event.target.closest('button');if(button&&(button.dataset.preset||['duplicate','delete','addText','addAxis','addRadial','ungroup','reset'].includes(button.id)))pieceBaseline=null;},{capture:true});
-

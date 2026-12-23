@@ -290,7 +290,7 @@ function microRender(target, W, H, P) {
   let html = '<h2>Campo micro</h2><p class="helper">Lo que no se ve a simple vista. Formas interpretativas: no identifican especies ni representan escala.</p>';
   for (const g of Object.keys(GROUP_LABELS)) {
     html += `<fieldset class="color-mix micro-group"><legend><label class="check" style="margin:0"><input type="checkbox" data-group="${g}"> ${GROUP_LABELS[g]}</label></legend><div class="color-mix-fields">`;
-    for (const [f, label] of FORM_LABELS[g]) html += `<label class="check"><input type="checkbox" data-form="${f}"> ${label}</label>`;
+    for (const [f, label] of FORM_LABELS[g]) html += `<label class="celula"><input type="checkbox" data-form="${f}"><canvas width="128" height="128" data-celula="${f}" data-grupo="${g}"></canvas>${label}</label>`;
     html += '</div></fieldset>';
   }
   html += '<div id="microRangesA"></div><button id="microNew" class="wide primary">Nuevo campo micro ↻</button>';
@@ -304,18 +304,18 @@ function microRender(target, W, H, P) {
     <label>Interior de la célula<select id="microFill">
       <option value="fondo">Hacia el fondo</option><option value="oscuro">Hacia oscuro · Carbón</option><option value="vecino">Tono vecino de la familia</option>
       <option value="claro">Hacia crema</option><option value="vacio">Vacío · solo borde</option></select></label>
-    <h2 style="margin-top:24px">Fondo y exportación</h2>
-    <label>Fondo<select id="microBg">
+    <h2 style="margin-top:24px">Fondo y formato</h2>
+    <h3>Fondo</h3><div id="microFondos" class="swatches" role="group" aria-label="Fondo"></div><select id="microBg" hidden>
       <option value="#202c2e">Carbón</option><option value="#28180f">Pardo oscuro</option>
       <option value="#27633f">Verde profundo</option><option value="#6a983a">Verde</option><option value="#dce642">Lima</option><option value="#bd351d">Rojo óxido</option><option value="#ff4c52">Coral</option><option value="#e8ae2f">Oro</option><option value="#ffc21c">Ámbar</option><option value="#efcc6d">Oro pálido</option><option value="#f2f0e8">Papel</option>
       <option value="#fffbee">Crema</option><option value="#eee4cf">Hueso</option>
-      <option value="transparent">Transparente</option></select></label>
+      <option value="transparent">Transparente</option></select>
     <label>Formato<select id="microFormat">
       <option value="landscape">Horizontal · 16:9 (pantalla)</option><option value="strip">Franja · 3:1</option>
       <option value="square">Cuadrado · 1:1</option><option value="portrait">Vertical · 4:5</option><option value="custom">Personalizado · píxeles</option></select></label>
-    <div id="microDimensions" hidden><label>Ancho en píxeles <input type="number" id="microWidth" min="16" max="8192" step="1"></label><label>Alto en píxeles <input type="number" id="microHeight" min="16" max="8192" step="1"></label></div>
+    <div id="microDimensions" hidden><label>Ancho en píxeles <input type="number" id="microWidth" min="16" max="8192" step="1"></label><label>Alto en píxeles <input type="number" id="microHeight" min="16" max="8192" step="1"></label><p class="note">El PNG usa exactamente estos píxeles.</p></div>
     <label class="check"><input id="microLens" type="checkbox"> Recorte circular (lente)</label>
-    <p class="note">Usá "Exportar PNG" arriba. En formato personalizado se usan exactamente el ancho y el alto indicados. Con fondo transparente o lente, el PNG queda listo para superponer en el prototipo.</p>`;
+    `;
   $('editPanel').prepend(right);
 
   function addRanges(host, keys) {
@@ -330,7 +330,12 @@ function microRender(target, W, H, P) {
   addRanges($('microRangesA'), ['count', 'size', 'sizeVar']);
   addRanges($('microRangesB'), ['planes', 'farBlur', 'frontBlur', 'rings', 'rim', 'washes', 'grain']);
   left.querySelectorAll('[data-group]').forEach(i => i.addEventListener('change', () => { P.groups[i.dataset.group] = i.checked; syncDisabled(); draw(); }));
-  left.querySelectorAll('[data-form]').forEach(i => i.addEventListener('change', () => { P.forms[i.dataset.form] = i.checked; draw(); }));
+  left.querySelectorAll('[data-form]').forEach(i => i.addEventListener('change', () => {
+    // Elegir una forma de un grupo apagado enciende el grupo solo con esa forma.
+    const g = i.nextElementSibling.dataset.grupo, f = i.dataset.form;
+    if (!P.groups[g]) { P.groups[g] = true; for (const [k] of FORM_LABELS[g]) P.forms[k] = k === f; } else P.forms[f] = i.checked;
+    syncUI(); draw();
+  }));
   $('microFill').onchange = () => { P.fill = $('microFill').value; draw(); };
   $('microBg').onchange = () => { P.background = $('microBg').value; draw(); };
   $('microFormat').onchange = () => { P.format = $('microFormat').value; $('microDimensions').hidden=P.format!=='custom'; microFit(); draw(); };
@@ -339,7 +344,24 @@ function microRender(target, W, H, P) {
   $('microNew').onclick = () => { P.seed = Math.floor(Math.random() * 100000); draw(); };
 
   function syncDisabled() {
-    for (const g of Object.keys(FORM_LABELS)) for (const [f] of FORM_LABELS[g]) left.querySelector(`[data-form="${f}"]`).disabled = !P.groups[g];
+    for (const g of Object.keys(FORM_LABELS)) for (const [f] of FORM_LABELS[g]) left.querySelector(`[data-form="${f}"]`).checked = P.groups[g] && P.forms[f];
+    for (const b of $('microFondos').children) b.setAttribute('aria-pressed', b.dataset.color === P.background);
+  }
+  // Fondo: muestras de color sobre el mismo selector.
+  for (const o of $('microBg').options) {
+    const b = document.createElement('button'); b.title = o.textContent; b.setAttribute('aria-label', o.textContent); b.dataset.color = o.value;
+    if (o.value === 'transparent') b.className = 'transparente'; else b.style.background = o.value;
+    b.onclick = () => { $('microBg').value = o.value; $('microBg').onchange(); syncDisabled(); }; $('microFondos').append(b);
+  }
+  // Cada tarjeta usa el mismo dibujo que el campo, con una sola célula.
+  let dibujadas = false;
+  function miniaturasMicro() {
+    if (dibujadas) return; dibujadas = true;
+    const off = o => Object.fromEntries(Object.keys(o).map(k => [k, false]));
+    for (const c of left.querySelectorAll('[data-celula]')) {
+      const grande = microRender(document.createElement('canvas'), 240, 240, { ...MICRO_BASE, seed: 12, count: 1, planes: 1, frontBlur: 0, washes: 0, grain: 0, rim: 55, background: 'transparent', groups: { ...off(MICRO_BASE.groups), [c.dataset.grupo]: true }, forms: { ...off(MICRO_BASE.forms), [c.dataset.celula]: true } });
+      c.getContext('2d').drawImage(grande, 44, 44, 152, 152, 0, 0, 128, 128);   // recorte: la célula ocupa la mitad central
+    }
   }
   function syncUI() {
     for (const [k, , , , , unit] of RANGES) { $('mi_' + k).value = P[k]; $('mi_' + k + 'Value').value = P[k] + unit; }
@@ -377,8 +399,8 @@ function microRender(target, W, H, P) {
     left.hidden = right.hidden = false;
     $('singleMode').setAttribute('aria-pressed', 'false'); $('pieceMode').setAttribute('aria-pressed', 'false'); btn.setAttribute('aria-pressed', 'true');
     $('modeTag').textContent = 'Micro'; status('');
-    $('canvasHelp').textContent = 'Campo micro · lo lejano más desenfocado, lo cercano nítido · Exportá PNG, receta o código para web';
-    syncUI(); microFit(); draw();
+    $('canvasHelp').textContent = 'Lo lejano se ve más desenfocado y lo cercano, más nítido.';
+    syncUI(); microFit(); draw(); setTimeout(miniaturasMicro, 0);
   }
   function leave() {
     if (!on) return; on = false;
@@ -439,4 +461,3 @@ dibujar(); addEventListener('resize', dibujar);
     else if (t.id === 'exportWeb') exportWeb();
   }, true);
 })();
-

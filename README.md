@@ -1,16 +1,23 @@
 # Colonias — laboratorio gráfico
 
-[https://pacosanx.github.io/colonias-espora/](url)
+https://pacosanx.github.io/colonias-espora/
 
 Herramienta web para crear composiciones gráficas inspiradas en colonias de hongos, mohos y levaduras.
 
 ## Usar
 
-Abrí la página publicada y usá los controles para generar composiciones, cambiar su estructura y formato, seleccionar y editar elementos, y exportar la pieza como PNG. También podés descargar y abrir estos archivos localmente.
+Abrí la página publicada o descargá estos archivos y abrí `index.html`.
+
+- **Generar:** estructura, densidad y proporción de color se aplican en vivo. «Otra distribución» crea una variante nueva. También hay 16 placas de ejemplo.
+- **Agregar y Capas:** formas, conjuntos y textos, con la imagen de cada elemento.
+- **Propiedades (derecha):** muestran solo lo que afecta al elemento elegido o al lienzo.
+- **Archivo:** deshacer y rehacer, abrir y guardar recetas, y exportar PNG, video o código para web.
+
+El modo Relaciones ya no forma parte de la interfaz; sus archivos se conservan como estudio anterior.
 
 ## Modo Micro
 
-Tercer modo de trabajo: genera campos microscópicos con células interpretativas (bastones, esferas, espirales, levaduras con brote, filamentos y esporas) en planos de foco. Lo lejano se ve más desenfocado y lo cercano, nítido. Color por grupo: rosa = bacterias, amarillo = levaduras, verde = mohos. Exporta PNG (con fondo transparente o recorte circular de lente), receta JSON y una página web que redibuja el campo en vivo. El código está en `micro.js`.
+Tercer modo de trabajo, donde cada forma se elige por su dibujo. Genera campos microscópicos con células interpretativas (bastones, esferas, espirales, levaduras con brote, filamentos y esporas) en planos de foco. Lo lejano se ve más desenfocado y lo cercano, nítido. Color por grupo: rosa = bacterias, amarillo = levaduras, verde = mohos. Exporta PNG (con fondo transparente o recorte circular de lente), receta JSON y una página web que redibuja el campo en vivo. El código está en `micro.js`.
 
 ## Créditos
 

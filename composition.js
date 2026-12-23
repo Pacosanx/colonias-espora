@@ -1,9 +1,10 @@
 'use strict';
 // Paleta cerrada a partir de la referencia de Paco.
 const palette=[['Coral','#ff4c52'],['Rosa','#f58bc3'],['Rosa coral','#f06779'],['Rosa medio','#ed74a0'],['Rosa suave','#dfb5ab'],['Ámbar','#ffc21c'],['Naranja','#ff9c20'],['Arena','#dec9a3'],['Hueso','#eee4cf'],['Lima','#dce642'],['Salvia','#b6c6a6'],['Oliva','#8a8e5c'],['Verde','#6a983a'],['Verde profundo','#27633f'],['Tierra','#80664d'],['Carbón','#202c2e'],['Crema','#fffbee'],['Marfil','#f3ead1'],['Oro pálido','#efcc6d'],['Oro','#e8ae2f'],['Ocre','#c28a37'],['Cobre','#e66620'],['Rojo óxido','#bd351d'],['Pardo','#462817'],['Pardo oscuro','#28180f']];
+palette.push(['Azul profundo','#344c78'],['Azul grisáceo','#8298b8'],['Lavanda pálido','#d9d8e7']);
 const allowed=new Set(palette.map(p=>p[1]));
 for(const key of ['c1','c2','c3']){for(const [name,hex]of palette){const o=document.createElement('option');o.value=hex;o.textContent=name;$(key).append(o)}}
-for(const [name,hex]of palette){const dot=document.createElement('i');dot.title=name;dot.style.background=hex;$('paletteSwatches').append(dot)}
+for(const [name,hex]of palette){const dot=document.createElement('button');dot.title=name;dot.dataset.color=hex;dot.setAttribute('aria-label',name);dot.style.background=hex;$('paletteSwatches').append(dot)}
 let mode='single',items=[],selected=null,format='square',density=55,sceneSeed=351,idCounter=0;
 let paper={background:'#fffbee',transparent:false};
 let bandAngle=0,bandPosition=0;
@@ -12,9 +13,12 @@ let colorWeights={green:33,yellow:33,rose:34};
 const colorFamilies={green:['#27633f','#6a983a','#dce642'],yellow:['#ff9c20','#ffc21c','#dce642'],rose:['#ff4c52','#f58bc3','#ff4c52']};
 function normalizeColorMix(){const keys=['green','yellow','rose'],sum=keys.reduce((n,k)=>n+Math.max(0,Number(colorWeights[k])||0),0);if(!sum){colorWeights={green:33,yellow:33,rose:34};return}const parts=keys.map(key=>{const exact=100*Math.max(0,Number(colorWeights[key])||0)/sum;return{key,value:Math.floor(exact),fraction:exact-Math.floor(exact)}});let extra=100-parts.reduce((n,p)=>n+p.value,0);for(const p of [...parts].sort((a,b)=>b.fraction-a.fraction).slice(0,extra))p.value++;colorWeights=Object.fromEntries(parts.map(p=>[p.key,p.value]))}
 function syncColorMixInputs(){normalizeColorMix();for(const [key,id]of [['green','mixGreen'],['yellow','mixYellow'],['rose','mixRose']]){$(id).value=colorWeights[key];$(id+'Value').value=colorWeights[key]+'%'}}
-function setColorMix(key,value){const remainder=100-value,keepKey=key==='green'?'yellow':'green',adjustKey=['green','yellow','rose'].find(k=>k!==key&&k!==keepKey),keep=Math.min(colorWeights[keepKey],remainder);colorWeights={...colorWeights,[key]:value,[keepKey]:keep,[adjustKey]:remainder-keep}}
+// El resto se reparte entre los otros dos colores según la proporción que tenían al empezar a mover
+// este control: así no se acumula redondeo y al volver de 100 % recuperan su relación.
+let mixBase=null;
+function setColorMix(key,value){const [a,b]=['green','yellow','rose'].filter(k=>k!==key),igual=mixBase?.key===key&&['green','yellow','rose'].every(k=>mixBase.last[k]===colorWeights[k]);if(!igual)mixBase={key,a:colorWeights[a],b:colorWeights[b]};const rest=100-value,sum=mixBase.a+mixBase.b,va=Math.round(rest*(sum?mixBase.a/sum:.5));colorWeights={...colorWeights,[key]:value,[a]:va,[b]:rest-va};mixBase.last={...colorWeights}}
 function applyColorMix(){
- const targets=items.filter(i=>i.type==='shape'&&i.role!=='petri-rim');if(!targets.length)return;
+ const targets=items.filter(i=>i.type==='shape'&&!['petri-rim','petri-medium','reference-agar'].includes(i.role));if(!targets.length)return;
  const keys=['green','yellow','rose'],sum=keys.reduce((n,k)=>n+Math.max(0,Number(colorWeights[k])||0),0);if(!sum)return;
  const quotas=keys.map(k=>{const exact=targets.length*Math.max(0,Number(colorWeights[k])||0)/sum;return{key:k,count:Math.floor(exact),fraction:exact-Math.floor(exact)}});
  let remainder=targets.length-quotas.reduce((n,q)=>n+q.count,0);for(const q of [...quotas].sort((a,b)=>b.fraction-a.fraction).slice(0,remainder))q.count++;
@@ -22,6 +26,8 @@ function applyColorMix(){
  for(const q of quotas){const colors=colorFamilies[q.key];for(let n=0;n<q.count;n++){const item=order[cursor++];item.style.c1=colors[0];item.style.c2=colors[1];item.style.c3=colors[2]}}
 }
 syncColorMixInputs();
+// Con semilla fija, el mismo ajuste repite la misma distribución (actualización en vivo).
+let semillaFija=null;
 let customRatio=1,manualViewWidth=null,inlineEditingId=null;
 let groups=[],groupCounter=0,boxSelectionIds=[];
 let timelineProgress=1,timelinePlaying=false,timelineRaf=0;
@@ -84,32 +90,6 @@ function editStructure(){
  structureScale=scale;structureAir=air;bandAngle=angle;bandPosition=position;
  $('structureScaleValue').value=scale+'%';$('structureAirValue').value=air+'%';syncBand();if(active()?.type==='shape')state=active().style;schedule();
 }
-function arrangeComposition(logic){
- if(logic==='grid'){
-  // Retícula proporcional: cruces para cuerpos principales y ejes ortogonales para secuencias.
-  const cols=ratio()>1.05?4:6,rows=Math.max(4,Math.round(cols*ratio())),stepX=.72/(cols-1),stepY=.72/(rows-1),grouped=new Set();
-  const cells=[];for(let row=1;row<rows-1;row++)for(let col=1;col<cols-1;col++)cells.push({col,row});
-  cells.sort((a,b)=>hash(a.col,a.row,sceneSeed)-hash(b.col,b.row,sceneSeed));
-  const firstVertical=hash(23,79,sceneSeed)<.5;
-  for(const [n,g]of groups.filter(g=>g.type!=='manual').entries()){
-   const cell=cells[n%cells.length];g.type='axis';g.angle=(n%2===0)===firstVertical?90:0;g.breaks=0;g.scatter=0;
-   g.cx=.14+cell.col*stepX;g.cy=.14+cell.row*stepY;
-   const room=g.angle===0?Math.min(g.cx,1-g.cx):Math.min(g.cy,1-g.cy)*ratio();
-   g.spacing=Math.min(Math.min(stepX,stepY*ratio())*100*(.16+hash(n,83,sceneSeed)*.16),Math.max(.25,(room-.08)*200/Math.max(1,g.count-1)));
-   if(g.anchorId){const anchor=items.find(i=>i.id===g.anchorId);if(anchor){anchor.x=g.cx;anchor.y=g.cy;grouped.add(anchor.id)}}
-   layoutGroup(g);for(const i of items.filter(i=>i.groupId===g.id))grouped.add(i.id);
-  }
-  let n=0;for(const i of items){if(grouped.has(i.id))continue;if(i.type==='text'){i.x=.5;i.y=.14+Math.round((rows-1)/2)*stepY;continue}
-   const col=Math.floor(hash(n,63,sceneSeed)*cols),row=Math.floor(hash(n++,71,sceneSeed)*rows);i.x=.14+col*stepX;i.y=.14+row*stepY;
-  }
-  return;
- }
-
- const r=ratio(),seed=sceneSeed,centers=logic==='constellation'?[[.22,.23],[.72,.30],[.40,.70],[.80,.80]]:[[.25,.28],[.73,.40],[.42,.76]];
- const locate=(n,spread=.12)=>{const a=hash(n,31,seed)*Math.PI*2,t=Math.sqrt(hash(n,39,seed));if(logic==='radial')return [.5+Math.cos(a)*(.15+t*.24),.5+Math.sin(a)*(.15+t*.24)];if(logic==='field')return [.09+hash(n,43,seed)*.82,.09+hash(n,47,seed)*.82];const c=centers[n%centers.length];return [c[0]+Math.cos(a)*t*spread,c[1]+Math.sin(a)*t*spread]};
- const grouped=new Set();for(const [n,g]of groups.filter(g=>g.type!=='manual').entries()){const [x,y]=locate(n,0);const dx=x-g.cx,dy=y-g.cy;g.cx=x;g.cy=y;for(const i of items.filter(i=>i.groupId===g.id||i.id===g.anchorId)){i.x+=dx;i.y+=dy;grouped.add(i.id)}}
- let n=0;for(const i of items){if(grouped.has(i.id))continue;if(i.type==='text'){i.x=.5;i.y=logic==='radial'?.5:.53;continue}const [x,y]=locate(n++,i.role==='mass'?.03:logic==='constellation'?.08:.18);i.x=x;i.y=y;}
-}
 function containScene(){const grouped=new Set();for(const g of groups){if(g.type==='manual'){g.cx=groupMembers(g).reduce((a,i)=>a+i.x,0)/Math.max(1,groupMembers(g).length);g.cy=groupMembers(g).reduce((a,i)=>a+i.y,0)/Math.max(1,groupMembers(g).length)}containGroup(g);for(const i of groupMembers(g))grouped.add(i.id)}for(const i of items)if(!grouped.has(i.id))containItem(i)}
 function minimumContentRatio(){let min=1/3;for(const i of items){const room=1-2*Math.abs(i.y-.5);if(room<=0)continue;const height=i.type==='text'?(i.fontSize*1.25+8)/1520:i.w*(.5+texturePaddingFraction(i));min=Math.max(min,height/room)}return clamp(min,1/3,3)}
 function status(s){$('status').textContent=s}
@@ -134,10 +114,10 @@ function addGroup(type,cx=.5,cy=.5,count=9,spacing=type==='axis'?2.4:7){
  layoutGroup(g);return g;
 }
 function editGroup(){const g=groupFor(active());if(!g)return;g.count=+$('groupCount').value;g.spacing=+$('groupSpacing').value;g.scatter=+$('groupScatter').value;g.angle=+$('groupAngle').value;g.breaks=+$('groupBreaks').value;g.sweep=+$('groupSweep').value;let members=items.filter(i=>i.groupId===g.id);while(members.length<g.count){const item=newItem('halo');item.groupId=g.id;item.style={...members[0].style,seed:++idCounter};items.push(item);members.push(item)}if(members.length>g.count){const remove=new Set(members.slice(g.count).map(i=>i.id));items=items.filter(i=>!remove.has(i.id));if(remove.has(selected)){selected=members[0].id;state=members[0].style;sync()}}layoutGroup(g);list();syncGroup();schedule()}
-function newItem(preset,x=.5,y=.5,w=.28){return {id:++idCounter,type:'shape',name:({halo:'Halo',capsule:'Cápsula',pair:'Pareja',ring:'Anillo',arc:'Arco',fragment:'Fragmento',mold:'Filamentos',band:'Banda',smoothcol:'Colonia lisa',wrinkled:'Colonia plegada',zoned:'Colonia zonada',cotton:'Cobertura algodonosa',hairy:'Colonia peluda',rimmed:'Colonia aureolada',spotted:'Colonia con manchas',branching:'Expansión ramificada',granular:'Colonia granular',fan:'Crecimiento unilateral',patchy:'Pigmentos irregulares'})[preset],x,y,w,style:{...base,...presets[preset],seed:Math.floor(Math.random()*100000),blur:Math.max(10,presets[preset]?.blur??base.blur),transparent:true,blend:'source-over'}}}
+function newItem(preset,x=.5,y=.5,w=.28){return {id:++idCounter,type:'shape',name:({halo:'Halo',capsule:'Cápsula',pair:'Pareja',ring:'Anillo',arc:'Arco',fragment:'Fragmento',mold:'Filamentos',band:'Banda',smoothcol:'Colonia lisa',wrinkled:'Colonia plegada',zoned:'Colonia zonada',cotton:'Cobertura algodonosa',hairy:'Colonia peluda',rimmed:'Colonia aureolada',spotted:'Colonia con manchas',branching:'Expansión ramificada',granular:'Colonia granular',fan:'Crecimiento unilateral',patchy:'Pigmentos irregulares'})[preset],x,y,w,style:{...base,...presets[preset],seed:Math.floor((semillaFija===null?Math.random():hash(items.length,77,semillaFija))*100000),blur:Math.max(10,presets[preset]?.blur??base.blur),transparent:true,blend:'source-over'}}}
 function textItem(text,x,y){return{id:++idCounter,type:'text',name:'Texto',text,x,y,fontSize:28,blur:0,container:false,containerOpacity:88,opacity:100}}
-function dockElementControls(){const target=$(mode==='piece'?'elementInspectorAnchor':'elementToolsAnchor');for(const id of ['constructionSection','colorSection','materialSection'])target.append($(id))}
-function updateModeHelp(){const single=mode==='single';$('addHeading').textContent=single?'Forma base':'Añadir elementos';$('addHelp').textContent=single?'Elegí una forma y ajustá sus propiedades en este panel.':'Elegí una forma para sumar a la composición. Después podés moverla y editarla.';$('groupAddTools').hidden=single;$('addText').hidden=single;$('colonyTextPanel').hidden=single;$('canvasHelp').textContent=single?'Ajustá la forma desde el panel izquierdo · Exportá el resultado como PNG':'Seleccioná y arrastrá elementos para moverlos · Doble clic sobre un texto para editarlo · Arrastrá los bordes para cambiar el formato'}
+function dockElementControls(){const target=$('elementInspectorAnchor');for(const id of ['constructionSection','colorSection','materialSection'])target.append($(id))}
+function updateModeHelp(){const single=mode==='single';$('addHeading').textContent=single?'Forma base':'Añadir elementos';$('addHelp').textContent=single?'Elegí una forma y ajustá sus propiedades en este panel.':'Elegí una forma para sumar a la composición. Después podés moverla y editarla.';$('groupAddTools').hidden=single;$('addText').hidden=single;$('colonyTextPanel').hidden=single;$('canvasHelp').textContent=single?'Elegí una forma a la izquierda y ajustala a la derecha.':'Elegí un elemento para ver sus propiedades. Arrastrá los bordes del lienzo para cambiar el formato.'}
 function list(){const sel=$('layers'),counts=new Map();sel.replaceChildren();for(const [index,item]of [...items].reverse().entries()){const label=item.type==='text'?`Texto: ${item.text}`:item.name,count=(counts.get(label)||0)+1;counts.set(label,count);let opt=document.createElement('option');opt.value=item.id;opt.textContent=`${String(index+1).padStart(2,'0')} · ${label}${item.type==='text'?'':` ${String(count).padStart(2,'0')}`}`;sel.append(opt);opt.selected=boxSelectionIds.includes(item.id)}if(!boxSelectionIds.length)sel.value=selected??''}
 function select(id,preserveMulti=false){if(!preserveMulti)boxSelectionIds=[];if(inlineEditingId!==null&&inlineEditingId!==id&&typeof finishInlineEdit==='function')finishInlineEdit();selected=id;const item=active();if(item?.type==='shape')state=item.style;else state={...base,...paper};state.background=paper.background;state.transparent=paper.transparent;sync();$('selectedControls').hidden=mode!=='piece'||!item;$('selectionHint').hidden=mode!=='piece'||!!item;$('textTools').hidden=item?.type!=='text';$('itemWidthLabel').hidden=item?.type==='text';$('itemWidth').disabled=!item||item.type==='text';$('itemWidth').value=(item?.w??.28)*100;$('widthValue').value=Math.round((item?.w??0)*100)+'%';for(const id of ['constructionSection','colorSection','materialSection'])$(id).hidden=mode==='piece'&&item?.type!=='shape';if(item?.type==='text'){$('textContent').value=item.text;$('fontSize').value=item.fontSize;$('fontValue').value=Math.round(item.fontSize*10)/10+' px';$('textContainer').checked=!!item.container;$('fontFamily').value=fontFamilies.includes(item.fontFamily)?item.fontFamily:'Sentient';$('containerControls').hidden=!item.container;$('containerColor').value=item.containerColor??'#202c2e';$('textColor').value=item.textColor??'#fffbee';for(const key of ['containerPadding','containerRadius','containerBlur']){const v=item[key]??({containerPadding:45,containerRadius:100,containerBlur:0})[key];$(key).value=v;$(key+'Value').value=v+(key==='containerBlur'?' px':'%')}$('textBlur').value=item.blur??0;$('textBlurValue').value=(item.blur??0)+' px';$('textOpacityLabel').textContent=item.container?'Opacidad de cápsula':'Opacidad de texto';const opacity=item.container?(item.containerOpacity??88):(item.opacity??100);$('textOpacity').value=opacity;$('textOpacityValue').value=opacity+'%'}for(const key of ['shape','gradient','c1','c2','c3','blend',...ranges.map(r=>r[1])])$(key).disabled=mode==='piece'&&item?.type!=='shape';$('modeTag').textContent=mode==='piece'?(item?`Editando · ${item.type==='text'?item.text:item.name}`:'Composición'):'Elemento';list();syncGroup();schedule()}
 function setMode(next){mode=next;dockElementControls();$('compositionTools').hidden=mode!=='piece';$('layerTools').hidden=mode!=='piece';$('singleMode').setAttribute('aria-pressed',mode==='single');$('pieceMode').setAttribute('aria-pressed',mode==='piece');updateModeHelp();$('modeTag').textContent=mode==='piece'?'Composición':'Elemento';if(mode==='piece'){if(!items.length)generate();else select(selected)}else{state={...base,...presets[current],...paper,blur:Math.max(10,presets[current]?.blur??base.blur)};sync();for(const key of ['shape','gradient','c1','c2','c3','blend',...ranges.map(r=>r[1])])$(key).disabled=false;for(const id of ['constructionSection','colorSection','materialSection'])$(id).hidden=false;$('selectedControls').hidden=true;$('selectionHint').hidden=true;schedule()}fit();}
@@ -149,7 +129,7 @@ function playTimeline(){timelinePlaying=!timelinePlaying;const start=performance
 async function exportTimelineMp4(){if(mode!=='piece'||!items.length){status('Generá una composición antes de exportar el MP4.');return}const button=$('exportMp4');button.disabled=true;timelinePlaying=false;syncTimeline();status('Preparando exportación MP4…');try{const {Output,Mp4OutputFormat,BufferTarget,CanvasSource,Quality}=await import('https://esm.sh/mediabunny');const width=640,height=Math.round(width*ratio()),fps=24,duration=9,frames=fps*duration,frame=document.createElement('canvas');frame.width=width;frame.height=height;const target=new BufferTarget(),output=new Output({format:new Mp4OutputFormat(),target}),source=new CanvasSource(frame,{codec:'avc',quality:new Quality('high'),latencyMode:'quality',transform:{frameRate:fps}});output.addVideoTrack(source,{frameRate:fps});await output.start();for(let n=0;n<frames;n++){paintScene(frame,width,false,n/(frames-1));await source.add(n/fps,1/fps);if(n%24===0)status(`Generando MP4 · ${Math.round(n/frames*100)}%`)}await source.close();await output.finalize();const blob=new Blob([target.buffer],{type:'video/mp4'});download(blob,`colonias-crecimiento-${Date.now()}.mp4`);setTimeline(1);status(`MP4 listo · ${(blob.size/1048576).toFixed(1)} MB.`)}catch(error){status('No se pudo exportar MP4: '+(error.message||'revisá tu conexión e intentá otra vez.'))}finally{button.disabled=false}}
 $('timelinePosition').oninput=()=>{timelinePlaying=false;setTimeline(+$('timelinePosition').value/1000)};$('playTimeline').onclick=playTimeline;$('exportMp4').onclick=exportTimelineMp4;
 function generatePetri(){
- items=[];groups=[];cache.clear();sceneSeed=Math.floor(Math.random()*1000000000);const rnd=k=>hash(k,sceneSeed,sceneSeed),r=ratio(),diameter=.76*Math.min(1,r);
+ items=[];groups=[];sceneSeed=semillaFija??Math.floor(Math.random()*1000000000);const rnd=k=>hash(k,sceneSeed,sceneSeed),r=ratio(),diameter=.76*Math.min(1,r);
  const colors=[['#ff4c52','#f58bc3','#fffbee'],['#ff9c20','#ffc21c','#fffbee'],['#27633f','#6a983a','#dce642'],['#f58bc3','#ff4c52','#ffc21c']];
  const edge=newItem('ring',.5,.5,diameter);edge.role='petri-rim';Object.assign(edge.style,{size:85,ringWidth:2,blur:10,halo:0,grain:18,opacity:48,c1:'#27633f',c2:'#6a983a',c3:'#dce642'});items.push(edge);
  const rotation=rnd(10)*Math.PI*2,turn=rnd(11)<.5?1:-1;
@@ -191,7 +171,7 @@ function generatePetri(){
 function generateFigurativeExample(){
  items=[];groups=[];cache.clear();sceneSeed=20261109;timelineProgress=1;format='square';$('format').value='square';paper={background:'#fffbee',transparent:false};
  const put=(preset,x,y,w,extra={})=>{const item=newItem(preset,x,y,w);item.style={...item.style,...extra,seed:1000+items.length*173};items.push(item);return item};
- const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:12,halo:0,grain:9,opacity:52,c1:'#6a983a',c2:'#6a983a',c3:'#6a983a'});rim.role='petri-rim';rim.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642'});rim.role='petri-rim';rim.petriExampleRim=true;
  // Veladuras compartidas: conectan los grupos sin ocultar sus capas editables.
  for(const [x,y,w,c1,c2] of [[.38,.46,.30,'#b6c6a6','#eee4cf'],[.48,.51,.34,'#dec9a3','#eee4cf'],[.57,.56,.29,'#dfb5ab','#eee4cf'],[.66,.48,.31,'#b6c6a6','#eee4cf'],[.42,.65,.30,'#dec9a3','#dfb5ab'],[.62,.66,.27,'#b6c6a6','#dec9a3']]){const veil=put('halo',x,y,w,{size:80,blur:75,halo:20,grain:12,core:0,opacity:32,c1,c2,c3:'#fffbee'});veil.role='transition'}
  put('cotton',.70,.38,.40,{opacity:72,detail:82,filaments:60,grain:17,focusCount:4,focusSize:18,focusSpread:48,c1:'#202c2e',c2:'#fffbee',c3:'#b6c6a6'});put('hairy',.30,.41,.25,{opacity:55,detail:70,filaments:65,grain:17,c2:'#b6c6a6'});
@@ -213,6 +193,206 @@ function generateFigurativeExample(){
  setMode('piece');select(null);syncTimeline();fit();status('Placa figurativa editable · seleccioná una forma para ajustarla.');
 }
 $('figureExample').onclick=generateFigurativeExample;
+function generateAmberPlate(){
+ items=[];groups=[];sceneSeed=semillaFija??Math.floor(Math.random()*1000000);timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra)=>{const item=newItem(preset,x,y,w);item.style={...item.style,...extra};items.push(item);return item};
+ const medium=put('halo',.5,.5,.98,{shape:'disk',size:83,irregularity:0,halo:0,blur:10,core:0,grain:12,porosity:0,opacity:100,c1:'#c28a37',c2:'#e8ae2f',c3:'#efcc6d',seed:482});medium.role='petri-medium';medium.name='Medio ámbar';medium.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,halo:0,blur:6,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:910});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ const count=350+Math.round(density*8),r=.375,anchors=Array.from({length:18},(_,j)=>{const a=hash(j,31,sceneSeed)*Math.PI*2,d=Math.sqrt(hash(j,32,sceneSeed))*.29;return [.5+Math.cos(a)*d,.5+Math.sin(a)*d]});
+ for(let j=0;j<count;j++){
+  const u=hash(j,7,sceneSeed),a=hash(j,8,sceneSeed)*Math.PI*2,cluster=hash(j,10,sceneSeed)<.38,anchor=anchors[j%anchors.length],d=Math.sqrt(hash(j,9,sceneSeed))*(cluster?.065:r),origin=cluster?anchor:[.5,.5];let x=origin[0]+Math.cos(a)*d,y=origin[1]+Math.sin(a)*d;
+  const variant=Math.floor(hash(j,11,sceneSeed)*8),size=u<.60?.0065:u<.88?.0105:u<.98?.017:.025,dist=Math.hypot(x-.5,y-.5),room=r-size*.5;if(dist>room){x=.5+(x-.5)*room/dist;y=.5+(y-.5)*room/dist}
+  const item=put('smoothcol',x,y,size,{size:80,irregularity:variant*3,blur:18,halo:4,core:35,detail:15,grain:12,porosity:0,opacity:variant%3===0?72:90,c1:'#fffbee',c2:variant%2?'#f3ead1':'#eee4cf',c3:'#dec9a3',seed:200+variant});item.role='small-colony';item.name='Colonia pequeña';
+ }
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status(`Placa ámbar editable · ${count} colonias.`);
+}
+$('lacticPlate').onclick=generateAmberPlate;
+function generateYeastPlate(){
+ items=[];groups=[];cache.clear();sceneSeed=1152026;timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra)=>{const item=newItem(preset,x,y,w);item.style={...item.style,...extra};items.push(item);return item};
+ const medium=put('halo',.5,.5,.98,{shape:'disk',size:83,irregularity:0,halo:0,blur:12,core:0,grain:14,porosity:0,opacity:100,c1:'#80664d',c2:'#80664d',c3:'#dec9a3',seed:115});medium.role='petri-medium';medium.name='Medio';medium.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,halo:0,blur:6,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:116});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ const paths=[[[.20,.75],[.19,.55],[.25,.31],[.29,.20],.032],[[.46,.49],[.43,.37],[.48,.23],[.51,.18],.027],[[.63,.69],[.62,.51],[.67,.27],[.69,.17],.040],[[.72,.73],[.73,.50],[.76,.30],[.76,.22],.037],[[.81,.72],[.82,.53],[.83,.35],[.85,.28],.048],[[.30,.82],[.48,.80],[.71,.67],[.88,.61],.040],[[.27,.74],[.44,.73],[.65,.61],[.78,.58],.023],[[.38,.62],[.46,.61],[.55,.57],[.62,.55],.018]];
+ function curve(p,t){const u=1-t;return [0,1].map(k=>u*u*u*p[0][k]+3*u*u*t*p[1][k]+3*u*t*t*p[2][k]+t*t*t*p[3][k])}
+ function colony(x,y,w,variant,opacity=90){const distance=Math.hypot(x-.5,y-.5),room=.38-w*.4;if(distance>room){x=.5+(x-.5)*room/distance;y=.5+(y-.5)*room/distance}const streak=opacity<70,item=put('smoothcol',x,y,w,{size:80,irregularity:12+variant*3,blur:streak?38:19,halo:4,core:streak?0:36,detail:streak?4:18,grain:streak?8:13,porosity:0,opacity,c1:'#fffbee',c2:'#f3ead1',c3:'#dec9a3',seed:820+variant});item.role='yeast-colony';item.name='Crecimiento de levadura';return item}
+ for(const [n,path] of paths.entries()){const count=path[4]>.025?78:44;for(let j=0;j<count;j++){const t=j/(count-1),[x,y]=curve(path,t),jitter=(hash(j,n+29,sceneSeed)-.5)*.006,w=path[4]*(.88+.25*hash(j,n+42,sceneSeed));colony(x+jitter,y-jitter,w,(j+n)%6,54)}}
+ const dotted=[[[.21,.72],[.20,.52],[.24,.29],[.28,.20]],[[.30,.59],[.31,.43],[.33,.30],[.35,.22]],[[.38,.63],[.38,.47],[.39,.34],[.39,.25]],[[.50,.55],[.52,.47],[.52,.30],[.54,.19]],[[.60,.69],[.64,.49],[.66,.32],[.67,.23]],[[.24,.74],[.39,.73],[.60,.64],[.78,.56]]];
+ for(let n=0;n<dotted.length;n++)for(let j=0;j<26;j++){const t=(j+hash(j,n+67,sceneSeed)*.8)/27,[x,y]=curve(dotted[n],t),a=hash(j,n+91,sceneSeed)*Math.PI*2,scatter=.003+hash(j,n+92,sceneSeed)*.014,w=.005+Math.pow(hash(j,n+93,sceneSeed),2)*.017;colony(x+Math.cos(a)*scatter,y+Math.sin(a)*scatter,w,(j+n)%6,86)}
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status('L-115-CAR · estudio preliminar de la referencia de S. cerevisiae.');
+}
+function generateBeerPlate(){
+ items=[];groups=[];cache.clear();sceneSeed=115262;timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra={})=>{const i=newItem(preset,x,y,w);i.style={...i.style,...extra};items.push(i);return i};
+ const agar=put('halo',.5,.5,.98,{shape:'disk',size:83,irregularity:0,halo:0,blur:12,core:0,grain:12,porosity:0,opacity:90,c1:'#c28a37',c2:'#dec9a3',c3:'#efcc6d',seed:115});agar.role='petri-medium';agar.name='Medio ámbar';agar.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:116});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ function mark(x,y,w,v,opacity,pop){const i=put('smoothcol',x,y,w,{size:80,c1:'#fffbee',c2:'#f3ead1',c3:'#dec9a3',opacity,blur:opacity<70?30:15,core:opacity<70?0:35,detail:14,grain:12,porosity:0,irregularity:8+v*2,seed:1100+v});i.role=pop;i.name=pop==='beer-saccharomyces'?'S. cerevisiae · referencia':'K. marxianus · referencia';return i}
+ // Las dos zonas interpretan estrías observadas en cultivos distintos; no son rasgos diagnósticos.
+ for(let row=0;row<3;row++)for(let j=0;j<48;j++){const t=j/47,x=.25+t*(.37+hash(row,1,sceneSeed)*.07)+(hash(j,row+40,sceneSeed)-.5)*.005,y=.70-t*.28+row*.014+.013*Math.sin(t*4+row*.6)+(hash(j,row+41,sceneSeed)-.5)*.004,w=.027+hash(j,row+42,sceneSeed)*.009;mark(x,y,w,(j+row)%6,50,'beer-saccharomyces')}
+ for(let row=0;row<4;row++)for(let j=0;j<42;j++){const t=j/41,x=.36+t*(.29+hash(row,2,sceneSeed)*.08)+(hash(j,row+50,sceneSeed)-.5)*.005,y=.30+row*.014+.012*Math.sin(t*4+row*.7)+(hash(j,row+51,sceneSeed)-.5)*.004,w=.025+hash(j,row+52,sceneSeed)*.009;mark(x,y,w,(j+row)%6,50,'beer-kluyveromyces')}
+ for(let j=0;j<105;j++){const v=hash(j,7,sceneSeed),pop=j%2?'beer-saccharomyces':'beer-kluyveromyces',x=(pop==='beer-saccharomyces'?.28:.42)+hash(j,8,sceneSeed)*.30,y=(pop==='beer-saccharomyces'?.48:.31)+hash(j,9,sceneSeed)*.26,dist=Math.hypot(x-.5,y-.5);if(dist>.36)continue;mark(x,y,.007+v*v*.018,j%6,82,pop)}
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status('L-115-CAR · composición propuesta con dos referencias de levaduras.');
+}
+$('yeastPlate').onclick=generateBeerPlate;
+$('honeyPlate').onclick=()=>{generateYeastPlate();status('L-108-PDA · estudio de la misma referencia de S. cerevisiae usada para L-115-CAR.')};
+function generateMoldPlate(){
+ items=[];groups=[];cache.clear();sceneSeed=2592026;timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra={})=>{const item=newItem(preset,x,y,w);item.style={...item.style,...extra};items.push(item);return item};
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:259});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ // Pequeños focos difusos, más numerosos y separados del grupo principal.
+ for(let j=0;j<68;j++){const a=hash(j,1,sceneSeed)*Math.PI*2,d=Math.sqrt(hash(j,2,sceneSeed))*.34,x=.47+Math.cos(a)*d,y=.50+Math.sin(a)*d;if(x>.68)continue;const w=.018+hash(j,3,sceneSeed)*.030,item=put('cotton',x,y,w,{size:70,focusCount:1,c1:'#dec9a3',c2:'#fffbee',c3:'#eee4cf',opacity:26+Math.round(hash(j,4,sceneSeed)*18),blur:36,filaments:35,detail:40,grain:15,porosity:8,seed:900+j%8});item.role='mold-fleck';item.name='Foco tenue'}
+ // Cuerpos blancos que se superponen y comparten una envolvente.
+ const masses=[[.66,.41,.27],[.72,.49,.31],[.68,.59,.29],[.78,.40,.24],[.78,.53,.24]];
+ for(const [j,[x,y,w]] of masses.entries()){const veil=put('halo',x,y,w*1.05,{size:76,c1:'#b6c6a6',c2:'#eee4cf',c3:'#fffbee',opacity:32,blur:48,halo:8,core:0,grain:12,seed:300+j});veil.role='mold-veil';veil.name='Velo compartido'}
+ for(const [j,[x,y,w]] of masses.entries()){const body=put('cotton',x,y,w,{size:72,focusCount:1,c1:'#dec9a3',c2:'#fffbee',c3:'#eee4cf',opacity:100,blur:22,filaments:60,detail:75,grain:23,porosity:10,irregularity:30,seed:500+j*47});body.role='mold-body';body.name='Micelio claro'}
+ for(const [j,[x,y,w]] of [[.68,.41,.105],[.73,.50,.12],[.69,.59,.105],[.79,.40,.115],[.79,.51,.105]].entries()){const center=put('granular',x,y,w,{size:72,c1:'#c28a37',c2:'#e8ae2f',c3:'#efcc6d',opacity:88,blur:15,detail:72,grain:28,porosity:14,irregularity:26,seed:700+j*91});center.role='mold-center';center.name='Centro dorado'}
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status('M-259-SDG · estudio preliminar de la referencia de Aspergillus sp.');
+}
+$('moldPlate').onclick=generateMoldPlate;
+function generateMilkPlate(){
+ items=[];groups=[];cache.clear();sceneSeed=1502026;timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra={})=>{const i=newItem(preset,x,y,w);i.style={...i.style,...extra};items.push(i);return i};
+ const agar=put('halo',.5,.5,.98,{shape:'disk',size:83,irregularity:0,halo:0,blur:12,core:0,grain:12,porosity:0,opacity:100,c1:'#80664d',c2:'#dec9a3',c3:'#eee4cf',seed:150});agar.role='petri-medium';agar.name='Medio translúcido';agar.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:151});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ function mark(x,y,w,variant,opacity=80){const streak=opacity<70,i=put('smoothcol',x,y,w,{size:80,c1:'#fffbee',c2:'#f3ead1',c3:'#dec9a3',opacity,blur:streak?36:18,core:streak?0:35,detail:streak?4:16,grain:streak?8:12,porosity:0,irregularity:7+variant*2,seed:410+variant});i.role='milk-colony';i.name='Crecimiento cremoso';return i}
+ // En la referencia, dos zonas de estrías densas se resuelven en puntos aislados.
+ for(let row=0;row<6;row++)for(let j=0;j<36;j++){const t=j/35,x=.39+t*(.21+hash(row,1,sceneSeed)*.04)+(hash(j,row+60,sceneSeed)-.5)*.003,y=.245+row*.016+.006*Math.sin(t*5+row)+(hash(j,row+61,sceneSeed)-.5)*.004,w=.037+hash(j,row+62,sceneSeed)*.010;mark(x,y,w,(j+row)%5,48)}
+ for(let row=0;row<5;row++)for(let j=0;j<65;j++){const t=j/64,x=.18+t*(.55+hash(row,2,sceneSeed)*.08)+(hash(j,row+70,sceneSeed)-.5)*.003,y=.46+row*.017+.014*Math.sin(t*2.5+row*.35)+(hash(j,row+71,sceneSeed)-.5)*.004,w=.032+hash(j,row+72,sceneSeed)*.010;mark(x,y,w,(j+row)%5,52)}
+ for(let j=0;j<125;j++){const u=hash(j,5,sceneSeed),x=.21+hash(j,7,sceneSeed)*.57,y=.54+Math.pow(hash(j,9,sceneSeed),2)*.27,dist=Math.hypot(x-.5,y-.5);if(dist>.365)continue;mark(x,y,.009+u*u*.018,j%5,80)}
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status('B-150-LCR · estudio de P. fluorescens en agar TY.');
+}
+$('milkPlate').onclick=generateMilkPlate;
+function generateSoilPlate(){
+ items=[];groups=[];cache.clear();sceneSeed=3022026;timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra={})=>{const i=newItem(preset,x,y,w);i.style={...i.style,...extra};items.push(i);return i};
+ const agar=put('halo',.5,.5,.98,{shape:'disk',size:83,irregularity:0,halo:0,blur:12,core:0,grain:12,porosity:0,opacity:90,c1:'#80664d',c2:'#dec9a3',c3:'#eee4cf',seed:302});agar.role='petri-medium';agar.name='Medio';agar.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:303});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ for(const [j,[x,y,w]] of [[.36,.57,.28],[.51,.42,.25],[.55,.67,.25]].entries()){const v=put('halo',x,y,w,{size:75,c1:'#dec9a3',c2:'#eee4cf',c3:'#fffbee',opacity:20,blur:55,halo:10,core:0,grain:10,seed:320+j});v.role='soil-veil';v.name='Transición suave'}
+ for(let j=0;j<60;j++){let x=.20+hash(j,13,sceneSeed)*.60,y=.19+hash(j,14,sceneSeed)*.63;if(j<30){x=.22+hash(j,15,sceneSeed)*.31;y=.43+hash(j,16,sceneSeed)*.34}const distance=Math.hypot(x-.5,y-.5);if(distance>.345){x=.5+(x-.5)*.345/distance;y=.5+(y-.5)*.345/distance}const w=.038+hash(j,17,sceneSeed)*.031,i=put('smoothcol',x,y,w,{size:78,c1:'#eee4cf',c2:'#dec9a3',c3:'#dec9a3',opacity:80+Math.round(hash(j,18,sceneSeed)*16),blur:16,core:40,detail:30,grain:14,porosity:0,irregularity:22,studyLobes:5+(j%3),studyDepth:22,studyUneven:55,seed:610+j%9});i.role='soil-bacillus';i.name='B. subtilis · referencia'}
+ for(let j=0;j<50;j++){const a=hash(j,32,sceneSeed)*Math.PI*2,d=Math.sqrt(hash(j,33,sceneSeed))*.34,x=.5+Math.cos(a)*d,y=.5+Math.sin(a)*d,w=.022+hash(j,34,sceneSeed)*.035,i=put('smoothcol',x,y,w,{size:80,c1:'#fffbee',c2:'#f3ead1',c3:'#dec9a3',opacity:88,blur:16,core:42,detail:25,grain:12,porosity:0,irregularity:10,seed:720+j%8});i.role='soil-pseudomonas';i.name='P. fluorescens · referencia'}
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status('B-302-SDC · composición propuesta con dos referencias bacterianas.');
+}
+$('soilPlate').onclick=generateSoilPlate;
+function generateOrangePlate(){
+ items=[];groups=[];cache.clear();sceneSeed=432026;timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra={})=>{const i=newItem(preset,x,y,w);i.style={...i.style,...extra};items.push(i);return i};
+ const agar=put('halo',.5,.5,.98,{shape:'disk',size:83,irregularity:0,halo:0,blur:12,core:0,grain:12,porosity:0,opacity:88,c1:'#c28a37',c2:'#dec9a3',c3:'#eee4cf',seed:43});agar.role='petri-medium';agar.name='Medio cálido';agar.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:44});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ const specs=[['smoothcol',.36,.36,.18],['smoothcol',.53,.32,.17],['smoothcol',.39,.57,.18],['smoothcol',.58,.58,.17],['wrinkled',.66,.40,.17],['wrinkled',.54,.73,.16],['wrinkled',.73,.60,.16]];
+ for(const [j,[shape,x,y,w]] of specs.entries()){const veil=put('halo',x,y,w*1.3,{size:75,c1:'#dec9a3',c2:'#eee4cf',c3:'#fffbee',opacity:25,blur:50,core:0,halo:10,grain:10,seed:500+j});veil.role='orange-veil';veil.name='Transición suave'}
+ for(const [j,[shape,x,y,w]] of specs.entries()){const isYeast=shape==='wrinkled',i=put(shape,x,y,w,{size:78,c1:isYeast?'#dec9a3':'#eee4cf',c2:isYeast?'#eee4cf':'#f3ead1',c3:isYeast?'#f3ead1':'#dec9a3',opacity:96,blur:12,core:45,detail:isYeast?82:25,foldBreak:45,foldWidth:90,grain:20,porosity:0,irregularity:18,studyLobes:isYeast?0:6,studyDepth:18,studyUneven:55,seed:520+j});i.role=isYeast?'orange-debaryomyces':'orange-bacillus';i.name=isYeast?'D. hansenii · referencia':'B. subtilis · referencia'}
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status('BL-043-CDN · composición propuesta con referencias de bacteria y levadura.');
+}
+$('orangePlate').onclick=generateOrangePlate;
+function generateCiderPlate(){
+ items=[];groups=[];cache.clear();sceneSeed=2302026;timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra={})=>{const i=newItem(preset,x,y,w);i.style={...i.style,...extra};items.push(i);return i};
+ const agar=put('halo',.5,.5,.98,{shape:'disk',size:83,irregularity:0,halo:0,blur:12,core:0,grain:12,porosity:0,opacity:90,c1:'#80664d',c2:'#80664d',c3:'#dec9a3',seed:230});agar.role='petri-medium';agar.name='Medio';agar.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:231});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ function mark(x,y,w,v,opacity){const i=put('smoothcol',x,y,w,{size:80,c1:'#fffbee',c2:'#f3ead1',c3:'#dec9a3',opacity,blur:opacity<70?32:16,core:opacity<70?0:35,detail:12,grain:12,porosity:0,irregularity:8+v*2,seed:780+v});i.role='cider-colony';i.name='Crecimiento de levadura';return i}
+ // Dos sectores inspirados en las cepas YH178 e YH179 de la figura de referencia.
+ for(const [n,angle] of [-1.05,.55].entries())for(let row=0;row<(n?3:4);row++)for(let j=0;j<45;j++){const t=j/44,dist=.04+t*(n?.22:.27),a=angle+(row-1.5)*.075+.09*Math.sin(t*3+row*.6),x=.48+Math.cos(a)*dist+(hash(j,row+32,sceneSeed)-.5)*.004,y=.51+Math.sin(a)*dist+(hash(j,row+33,sceneSeed)-.5)*.004;mark(x,y,.024+(1-t)*.011+hash(j,row+34,sceneSeed)*.004,(j+row+n)%6,55)}
+ for(let j=0;j<90;j++){const n=j%2,angle=(n?-1.05:.55)+(hash(j,3,sceneSeed)-.5)*.65,dist=.13+hash(j,4,sceneSeed)*.22,x=.48+Math.cos(angle)*dist,y=.51+Math.sin(angle)*dist;mark(x,y,.008+hash(j,5,sceneSeed)*.014,j%6,85)}
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status('L-230-SID · estudio de referencia de T. delbrueckii.');
+}
+$('ciderPlate').onclick=generateCiderPlate;
+function generateFridgePlate(){
+ items=[];groups=[];cache.clear();sceneSeed=1892026;timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra={})=>{const i=newItem(preset,x,y,w);i.style={...i.style,...extra};items.push(i);return i};
+ const agar=put('halo',.5,.5,.98,{shape:'disk',size:83,irregularity:0,halo:0,blur:12,core:0,grain:12,porosity:0,opacity:88,c1:'#c28a37',c2:'#e8ae2f',c3:'#efcc6d',seed:189});agar.role='petri-medium';agar.name='Medio miel';agar.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:190});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ const large=[[.36,.33,.26],[.64,.32,.25],[.52,.68,.27]];
+ for(const [j,[x,y,w]] of large.entries()){const base=put('smoothcol',x,y,w,{size:80,c1:'#fffbee',c2:'#eee4cf',c3:'#dec9a3',opacity:76,blur:28,halo:10,core:0,grain:14,irregularity:20+j*4,seed:100+j});base.role='penicillium-margin';base.name='Base clara';const halo=put('cotton',x,y,w*1.03,{size:78,focusCount:1,c1:'#eee4cf',c2:'#fffbee',c3:'#eee4cf',opacity:100,blur:18,filaments:70,detail:85,grain:24,porosity:8,irregularity:22+j*4,seed:110+j});halo.role='penicillium-margin';halo.name='Margen micelial claro';const core=put('granular',x-.005*j,y+.004*j,w*(.62+j*.05),{size:75,c1:j===1?'#80664d':'#8a8e5c',c2:'#b6c6a6',c3:'#eee4cf',opacity:78,blur:22,detail:78,grain:36,porosity:16,irregularity:20+j*5,rotation:j*38,seed:220+j});core.role='penicillium-core';core.name='Centro aterciopelado';const fibers=put('hairy',x,y,w*.9,{size:75,c1:'#8a8e5c',c2:'#b6c6a6',c3:'#eee4cf',opacity:44,blur:12,filaments:85,detail:90,grain:20,porosity:15,irregularity:26+j*4,rotation:j*38,seed:230+j});fibers.role='penicillium-fibers';fibers.name='Textura radial'}
+ const dark=put('cotton',.29,.54,.19,{size:78,focusCount:1,c1:'#202c2e',c2:'#27633f',c3:'#b6c6a6',opacity:90,blur:18,filaments:45,detail:72,grain:35,porosity:12,irregularity:17,seed:1891});dark.role='penicillium-dark';dark.name='Colonia oscura';
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status('M-189-BDH · estudio de referencia de Penicillium.');
+}
+$('fridgePlate').onclick=generateFridgePlate;
+function generateJamPlate(){
+ items=[];groups=[];cache.clear();sceneSeed=482026;timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra={})=>{const i=newItem(preset,x,y,w);i.style={...i.style,...extra};items.push(i);return i};
+ const agar=put('halo',.5,.5,.98,{shape:'disk',size:83,irregularity:0,halo:0,blur:12,core:0,grain:12,porosity:0,opacity:88,c1:'#c28a37',c2:'#e8ae2f',c3:'#efcc6d',seed:48});agar.role='petri-medium';agar.name='Medio ámbar';agar.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:49});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ const shared=put('halo',.50,.50,.42,{size:75,c1:'#dec9a3',c2:'#eee4cf',c3:'#fffbee',opacity:26,blur:65,halo:10,core:0,grain:12,seed:469});shared.role='jam-transition';shared.name='Velo compartido';
+ for(const [j,[x,y,w]] of [[.37,.34,.25],[.56,.40,.22],[.41,.55,.20],[.63,.61,.28]].entries()){
+  const under=put('smoothcol',x,y,w,{size:82,c1:'#fffbee',c2:'#eee4cf',c3:'#dec9a3',opacity:85,blur:24,core:0,halo:10,grain:16,irregularity:22,seed:470+j});under.role='jam-margin';under.name='Base clara';
+  const halo=put('cotton',x,y,w*1.03,{size:80,focusCount:1,c1:'#eee4cf',c2:'#fffbee',c3:'#eee4cf',opacity:100,blur:16,filaments:65,detail:85,grain:24,porosity:8,irregularity:25,seed:480+j});halo.role='jam-margin';halo.name='Margen micelial';
+  const core=put('granular',x-.006,y+.004,w*(.51+j*.045),{size:77,c1:'#80664d',c2:'#344c78',c3:'#8298b8',opacity:82,blur:22,detail:75,grain:40,porosity:14,irregularity:25+j*4,rotation:j*37,seed:490+j});core.role='jam-core';core.name='Centro gris azulado';
+  const rays=put('hairy',x,y,w*.90,{size:75,c1:'#344c78',c2:'#8298b8',c3:'#eee4cf',opacity:52+j*3,blur:12,detail:85+j*4,filaments:80+j*3,fiberWeight:220+j*35,grain:22,porosity:12,irregularity:25+j*4,rotation:j*37,seed:500+j});rays.role='jam-rays';rays.name='Estrías radiales';
+ }
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status('M-048-MAB · estudio de P. verrucosum a partir de un cultivo de huevo.');
+}
+$('jamPlate').onclick=generateJamPlate;
+function generateKombuchaPlate(){
+ items=[];groups=[];cache.clear();sceneSeed=1832026;timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra={})=>{const i=newItem(preset,x,y,w);i.style={...i.style,...extra};items.push(i);return i};
+ const agar=put('halo',.5,.5,.98,{shape:'disk',size:83,irregularity:0,halo:0,blur:12,core:0,grain:12,porosity:0,opacity:90,c1:'#c28a37',c2:'#e8ae2f',c3:'#efcc6d',seed:183});agar.role='petri-medium';agar.name='Medio ámbar';agar.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:184});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ // Textura conceptual basada en una matriz microscópica, no en una colonia aislada.
+ const matrix=put('granular',.39,.51,.43,{size:76,c1:'#8a8e5c',c2:'#b6c6a6',c3:'#eee4cf',opacity:58,blur:30,halo:16,core:0,detail:72,grain:30,porosity:48,irregularity:35,seed:1831});matrix.role='kombucha-matrix';matrix.name='K. rhaeticus · matriz conceptual';
+ const fibers=put('hairy',.39,.51,.42,{size:76,c1:'#8a8e5c',c2:'#b6c6a6',c3:'#eee4cf',opacity:40,blur:16,filaments:75,detail:80,grain:20,porosity:30,irregularity:30,seed:1832});fibers.role='kombucha-matrix';fibers.name='K. rhaeticus · textura conceptual';
+ const anchors=[[.40,.30],[.58,.32],[.66,.47],[.49,.52],[.34,.54],[.57,.67],[.73,.62],[.30,.43]];
+ for(let j=0;j<110;j++){const a=anchors[j%anchors.length],angle=hash(j,8,sceneSeed)*Math.PI*2,dist=Math.sqrt(hash(j,9,sceneSeed))*.105;let x=a[0]+Math.cos(angle)*dist,y=a[1]+Math.sin(angle)*dist;const u=hash(j,7,sceneSeed),w=.010+u*u*.033,fromCenter=Math.hypot(x-.5,y-.5),max=.385-w*.45;if(fromCenter>max){x=.5+(x-.5)*max/fromCenter;y=.5+(y-.5)*max/fromCenter}const i=put('smoothcol',x,y,w,{size:80,c1:j%4===0?'#ed74a0':'#f06779',c2:'#dfb5ab',c3:'#f3ead1',opacity:85,blur:14,core:40,detail:35,grain:14,porosity:0,irregularity:9,seed:1830+j%7});i.role='kombucha-colony';i.name='Colonia rosada'}
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status('BL-183-KOM · levadura y textura conceptual de matriz bacteriana.');
+}
+$('kombuchaPlate').onclick=generateKombuchaPlate;
+function generateChichaPlate(){
+ items=[];groups=[];cache.clear();sceneSeed=1632026;timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra={})=>{const i=newItem(preset,x,y,w);i.style={...i.style,...extra};items.push(i);return i};
+ const agar=put('halo',.5,.5,.98,{shape:'disk',size:83,irregularity:0,halo:0,blur:12,core:0,grain:12,porosity:0,opacity:90,c1:'#80664d',c2:'#8a8e5c',c3:'#dec9a3',seed:163});agar.role='petri-medium';agar.name='Medio';agar.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:164});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ function mark(x,y,w,v,opacity){const i=put('smoothcol',x,y,w,{size:80,c1:'#fffbee',c2:'#f3ead1',c3:'#dfb5ab',opacity,blur:opacity<70?42:15,core:opacity<70?0:40,detail:opacity<70?4:20,grain:12,porosity:0,irregularity:10+v*2,seed:1630+v});i.role='chicha-lactobacillus';i.name='Lactobacillus sp. · referencia';return i}
+ for(let j=0;j<35;j++){const angle=hash(j,7,sceneSeed)*Math.PI*2,r=Math.sqrt(hash(j,8,sceneSeed))*.28;let x=.55+Math.cos(angle)*r,y=.55+Math.sin(angle)*r,dist=Math.hypot(x-.5,y-.5);if(dist>.36){x=.5+(x-.5)*.36/dist;y=.5+(y-.5)*.36/dist}mark(x,y,.018+hash(j,9,sceneSeed)*.028,j%6,85)}
+ for(const [n,[sx,sy]] of [[.49,.30],[.68,.66]].entries())for(let row=0;row<3;row++)for(let j=0;j<24;j++){const t=j/23,x=sx+(t-.5)*(.10+hash(row,n+20,sceneSeed)*.04)+(hash(j,row+70,sceneSeed)-.5)*.004,y=sy+(t-.5)*.07+(row-1)*.012+.008*Math.sin(t*4+row+n),w=.025+hash(j,row+71,sceneSeed)*.008;mark(x,y,w,(j+row)%6,50)}
+ // Recorrido complementario de levadura a partir de su propia referencia de cultivo.
+ for(let row=0;row<3;row++)for(let j=0;j<38;j++){const t=j/37,x=.29+t*(.25+hash(row,4,sceneSeed)*.06)+(hash(j,row+80,sceneSeed)-.5)*.004,y=.45-t*.17+row*.014+.011*Math.sin(t*4+row*.7),i=put('smoothcol',x,y,.025+hash(j,row+81,sceneSeed)*.008,{size:80,c1:'#fffbee',c2:'#f3ead1',c3:'#dec9a3',opacity:50,blur:40,core:0,detail:4,grain:10,porosity:0,irregularity:14,seed:1700+(j+row)%6});i.role='chicha-saccharomyces';i.name='S. cerevisiae · referencia'}
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status('BL-163-CHI · composición propuesta con Lactobacillus sp. y S. cerevisiae.');
+}
+$('chichaPlate').onclick=generateChichaPlate;
+function generateYogurtReference(){
+ items=[];groups=[];cache.clear();sceneSeed=832026;timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra={})=>{const i=newItem(preset,x,y,w);i.style={...i.style,...extra};items.push(i);return i};
+ const agar=put('halo',.5,.5,.98,{shape:'disk',size:83,irregularity:0,halo:0,blur:12,core:0,grain:12,porosity:0,opacity:90,c1:'#dec9a3',c2:'#dec9a3',c3:'#eee4cf',seed:83});agar.role='petri-medium';agar.name='Medio crema';agar.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:84});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ const toCanvas=v=>.084+.832*v;
+ function colony(px,py,w,j,pop){const x=toCanvas(px),y=toCanvas(py),r=Math.hypot(x-.5,y-.5);if(r+w*.42>.402)return;const tiny=w<.009,i=put('smoothcol',x,y,w,{size:80,c1:tiny?'#80664d':'#fffbee',c2:tiny?'#c28a37':'#eee4cf',c3:tiny?'#dec9a3':'#c28a37',opacity:tiny?82:94,blur:tiny?16:14,core:tiny?35:42,detail:tiny?6:20,grain:tiny?9:12,porosity:0,irregularity:5+(j%4)*2,seed:830+j%8});i.role=pop;i.name=pop==='yogurt-lactobacillus'?'Colonia · referencia L. bulgaricus':'Colonia · S. thermophilus, interpretación';}
+ // Pocas colonias reconocibles en la mitad derecha; son pequeñas frente al plato.
+ const anchors=[[.63,.22],[.66,.31],[.70,.39],[.86,.48],[.61,.60],[.57,.72],[.60,.81],[.64,.86],[.27,.34]];
+ for(const [n,[x,y]] of anchors.entries()){const count=n===8?2:2+(n%3);for(let j=0;j<count;j++){const a=hash(j,n+20,sceneSeed)*Math.PI*2,d=(j?0.008+hash(j,n+30,sceneSeed)*.015:0),w=.010+hash(j,n+40,sceneSeed)*.009;colony(x+Math.cos(a)*d,y+Math.sin(a)*d,w,n*5+j,(n+j)%3?'yogurt-lactobacillus':'yogurt-streptococcus')}}
+ // El área inferior izquierda se desgrana en varias estrías de puntos mucho más finos.
+ for(let band=0;band<11;band++)for(let j=0;j<95;j++){const t=hash(j,band+50,sceneSeed),px=.09+.46*t+(hash(j,band+60,sceneSeed)-.5)*.012,py=.62+.27*t+(band-5)*.012+.004*Math.sin(t*6+band)+(hash(j,band+70,sceneSeed)-.5)*.004,w=.0025+Math.pow(hash(j,band+80,sceneSeed),2)*.0045;colony(px,py,w,band*100+j,(j+band)%2?'yogurt-lactobacillus':'yogurt-streptococcus')}
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status('B-083-YNA · traducción crema basada en la disposición de la referencia.');
+}
+$('yogurtReference').onclick=generateYogurtReference;
+function generateBotrytisPlate(){
+ items=[];groups=[];cache.clear();sceneSeed=259032;timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra={})=>{const i=newItem(preset,x,y,w);i.style={...i.style,...extra};items.push(i);return i};
+ const agar=put('halo',.5,.5,.98,{shape:'disk',size:83,irregularity:0,halo:0,blur:12,core:0,grain:12,porosity:0,opacity:88,c1:'#c28a37',c2:'#dec9a3',c3:'#8a8e5c',seed:259});agar.role='petri-medium';agar.name='Medio oliva';agar.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:260});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ for(const [j,[x,y,w]] of [[.50,.50,.68],[.44,.48,.49],[.56,.55,.45]].entries()){const i=put('cotton',x,y,w,{size:76,focusCount:1,c1:'#eee4cf',c2:'#fffbee',c3:'#dec9a3',opacity:78,blur:35,halo:14,filaments:48,detail:72,grain:20,porosity:12,irregularity:28,seed:2590+j*31});i.role='botrytis-body';i.name='Micelio compartido'}
+ for(let j=0;j<39;j++){if(j===3||j===7||j===24)continue;const a=j/39*Math.PI*2,r=.175+(hash(j,1,sceneSeed)-.5)*.025,x=.5+Math.cos(a)*r,y=.5+Math.sin(a)*r,w=.014+hash(j,2,sceneSeed)*.018,i=put('granular',x,y,w,{size:76,c1:'#202c2e',c2:'#8a8e5c',c3:'#b6c6a6',opacity:74,blur:20,detail:65,grain:25,porosity:14,irregularity:26,seed:300+j%7});i.role='botrytis-focus';i.name='Foco oliva'}
+ const center=put('granular',.5,.5,.035,{size:76,c1:'#202c2e',c2:'#8a8e5c',c3:'#b6c6a6',opacity:80,blur:20,detail:65,grain:25,porosity:14,irregularity:26,seed:390});center.role='botrytis-focus';center.name='Foco central';
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status('M-259-SDG · estudio de referencia de B. cinerea.');
+}
+function generateSeedMixPlate(){
+ items=[];groups=[];cache.clear();sceneSeed=259326;timelineProgress=1;format='square';manualViewWidth=null;$('format').value='square';paper={background:'#fffbee',transparent:true};
+ const put=(preset,x,y,w,extra={})=>{const i=newItem(preset,x,y,w);i.style={...i.style,...extra};items.push(i);return i};
+ const agar=put('halo',.5,.5,.98,{shape:'disk',size:83,irregularity:0,halo:0,blur:12,core:0,grain:12,porosity:0,opacity:88,c1:'#80664d',c2:'#c28a37',c3:'#dec9a3',seed:259});agar.role='petri-medium';agar.name='Medio';agar.petriExampleRim=true;
+ const rim=put('ring',.5,.5,.98,{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642',seed:260});rim.role='petri-rim';rim.name='Borde de placa';rim.petriExampleRim=true;
+ function group(x,y,ids){groups.push({id:++groupCounter,type:'manual',angle:0,spacing:0,count:ids.length,scatter:0,cx:x,cy:y,memberIds:ids})}
+ const veil=put('halo',.50,.49,.59,{size:75,c1:'#dec9a3',c2:'#eee4cf',c3:'#fffbee',opacity:22,blur:65,halo:12,core:0,grain:10,seed:264});veil.role='seed-transition';veil.name='Velo de transición';
+ for(const [j,[x,y,w]] of [[.33,.34,.22],[.50,.29,.18],[.38,.52,.24],[.55,.49,.20]].entries()){
+  const ids=[],under=put('smoothcol',x,y,w,{size:78,c1:'#fffbee',c2:'#eee4cf',c3:'#dec9a3',opacity:70,blur:30,halo:12,core:0,grain:15,irregularity:27,seed:260+j});under.role='seed-botrytis';under.name='Botrytis · base clara';ids.push(under.id);
+  const body=put('cotton',x,y,w*1.05,{size:78,focusCount:1,c1:'#eee4cf',c2:'#fffbee',c3:'#dec9a3',opacity:100,blur:20,halo:10,filaments:70,detail:85,grain:24,porosity:8,irregularity:30,seed:270+j});body.role='seed-botrytis';body.name='Botrytis · cuerpo';ids.push(body.id);
+  const fibers=put('hairy',x,y,w*1.03,{size:78,c1:'#8a8e5c',c2:'#eee4cf',c3:'#fffbee',opacity:55,blur:10,filaments:85,fiberWeight:320,detail:90,grain:20,porosity:14,irregularity:32,seed:280+j});fibers.role='seed-botrytis';fibers.name='Botrytis · fibras';ids.push(fibers.id);
+  for(let k=0;k<10+j*2;k++){const a=hash(k,j+50,sceneSeed)*Math.PI*2,r=w*(.10+hash(k,j+51,sceneSeed)*.17),spot=put('granular',x+Math.cos(a)*r,y+Math.sin(a)*r,w*(.035+hash(k,j+52,sceneSeed)*.055),{size:76,c1:'#202c2e',c2:'#8a8e5c',c3:'#b6c6a6',opacity:45,blur:28,detail:60,grain:24,porosity:12,irregularity:28,seed:300+k%7});spot.role='seed-botrytis';spot.name='Botrytis · foco';ids.push(spot.id)}group(x,y,ids)
+ }
+ const fx=.64,fy=.38,fus=put('cotton',fx,fy,.23,{size:78,focusCount:1,c1:'#dfb5ab',c2:'#eee4cf',c3:'#fffbee',opacity:100,blur:25,halo:10,filaments:50,detail:68,grain:19,porosity:8,irregularity:14,seed:401});fus.role='seed-fusarium';fus.name='Fusarium · centro rosa y periferia clara';
+ const fusCore=put('smoothcol',fx,fy,.14,{size:75,c1:'#dfb5ab',c2:'#dfb5ab',c3:'#eee4cf',opacity:82,blur:30,halo:8,core:0,grain:16,irregularity:12,seed:402});fusCore.role='seed-fusarium';fusCore.name='Fusarium · centro rosado';const fusFibers=put('hairy',fx,fy,.22,{size:76,c1:'#dfb5ab',c2:'#eee4cf',c3:'#fffbee',opacity:48,blur:12,filaments:80,fiberWeight:260,detail:85,grain:20,porosity:15,irregularity:22,seed:403});fusFibers.role='seed-fusarium';fusFibers.name='Fusarium · fibras claras';group(fx,fy,[fus.id,fusCore.id,fusFibers.id]);
+ const rx=.59,ry=.62,rids=[],rhizBase=put('granular',rx,ry,.22,{size:76,c1:'#80664d',c2:'#8298b8',c3:'#eee4cf',opacity:62,blur:32,halo:12,core:0,detail:70,grain:35,porosity:25,irregularity:30,seed:429});rhizBase.role='seed-rhizopus';rhizBase.name='Rhizopus · base gris';rids.push(rhizBase.id);const rhiz=put('cotton',rx,ry,.24,{size:78,focusCount:1,c1:'#202c2e',c2:'#8298b8',c3:'#eee4cf',opacity:100,blur:20,halo:12,filaments:80,detail:85,grain:28,porosity:10,irregularity:30,seed:430});rhiz.role='seed-rhizopus';rhiz.name='Rhizopus · cobertura gris';rids.push(rhiz.id);
+ const rhizFibers=put('hairy',rx,ry,.24,{size:78,c1:'#80664d',c2:'#8298b8',c3:'#eee4cf',opacity:45,blur:12,filaments:80,fiberWeight:270,detail:85,grain:22,porosity:20,irregularity:32,seed:431});rhizFibers.role='seed-rhizopus';rhizFibers.name='Rhizopus · fibras';rids.push(rhizFibers.id);
+ for(let k=0;k<18;k++){const a=hash(k,41,sceneSeed)*Math.PI*2,r=Math.sqrt(hash(k,42,sceneSeed))*.065,spot=put('halo',rx+Math.cos(a)*r,ry+Math.sin(a)*r,.004+hash(k,43,sceneSeed)*.006,{size:80,c1:'#202c2e',c2:'#202c2e',c3:'#202c2e',opacity:32,blur:35,halo:0,grain:15,seed:440+k%5});spot.role='seed-rhizopus';spot.name='Rhizopus · foco';rids.push(spot.id)}group(rx,ry,rids);
+ compositionLogic='petri';$('compositionLogic').value='petri';structureScale=100;structureAir=100;bandAngle=0;bandPosition=0;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}syncBand();pieceBaseline=null;selected=null;setMode('piece');select(null);syncTimeline();fit();status('M-259-SDG · propuesta con referencias de tres mohos.');
+}
+$('botrytisPlate').onclick=generateSeedMixPlate;
 function recreateReferencePlate(){
  items=[];groups=[];cache.clear();sceneSeed=38271;format='square';manualViewWidth=null;
  $('format').value=format;compositionLogic='petri';$('compositionLogic').value='petri';
@@ -228,6 +408,7 @@ function recreateReferencePlate(){
  }
  const agar=layer(364,352,659,'halo',{size:85,c1:'#f3ead1',c2:'#f3ead1',c3:'#eee4cf',irregularity:0,core:0,blur:3,grain:8});
  agar.role='reference-agar';
+ const rim=layer(348,345,657,'ring',{size:85,ringWidth:4,blur:6,halo:0,grain:18,opacity:75,c1:'#27633f',c2:'#6a983a',c3:'#dce642'});rim.role='petri-rim';rim.name='Borde de placa';
  const dust={c1:'#462817',c2:'#80664d',c3:'#dec9a3',detail:100,blur:30,edgeSoft:75,grain:70,porosity:90,core:0};
  const upper=layer(414,235,333,'granular',{...dust,rotation:-25,irregularity:48,opacity:91});
  const right=layer(436,343,292,'granular',{...dust,irregularity:45,opacity:94});
@@ -295,50 +476,15 @@ function recreateReferencePlate(){
 function generate(){
  if(Object.values(colorWeights).every(v=>v===0)){status('Elegí al menos un porcentaje de color para generar.');return}
  if($('compositionLogic').value==='petri'){generatePetri();return}
- items=[];groups=[];cache.clear();timelineProgress=1;sceneSeed=Math.floor(Math.random()*1000000000);const rnd=k=>hash(k,sceneSeed,sceneSeed),r=ratio();
- // Tres concentraciones desiguales dentro de una sola banda; sus extremos se disuelven.
- const centers=[{x:.16+rnd(1)*.07,y:.5+(rnd(2)-.5)*.06/r},{x:.48+rnd(3)*.10,y:.5+(rnd(4)-.5)*.1/r},{x:.87+rnd(5)*.05,y:.5+(rnd(6)-.5)*.07/r}];
- const families={rose:['#ff4c52','#f58bc3','#f58bc3'],amber:['#ff9c20','#ffc21c','#ffc21c'],green:['#27633f','#6a983a','#dce642']};
- let variationIndex=0;
- function put(preset,x,y,w,family,extra={}){const n=variationIndex++,v=k=>rnd(3000+n*17+k);if(w>.035&&preset==='halo'&&v(1)<.28)preset=v(2)<.5?'pair':'capsule';if(w>.035&&families[family]&&v(3)<.38)family=['rose','amber','green'][Math.floor(v(4)*3)];w*=w>.035?.65+v(5)*.75:.75+v(5)*.5;x+=(v(6)-.5)*.09;y+=(v(7)-.5)*.12/r;const item=newItem(preset,x,y,w),cs=families[family]??[family,family,family];Object.assign(item.style,{c1:cs[0],c2:cs[1],c3:cs[2],seed:Math.floor(v(8)*100000),size:78,blur:10,core:0,grain:28,porosity:20,halo:0,opacity:75,irregularity:2},extra);item.role=w>.16?'mass':w>.035?'body':'satellite';items.push(item);return item}
- // Pocas masas amplias, tratadas de modo distinto y separadas por aperturas.
- put('halo',centers[0].x-.045,centers[0].y-.035/r,.24,'rose',{opacity:62,porosity:42,blur:13});
- put('halo',centers[1].x+.01,centers[1].y+.035/r,.20,'amber',{opacity:53,porosity:45});
- put('halo',centers[2].x+.065,centers[2].y-.065/r,.28,'rose',{opacity:52,porosity:64,blur:15});
- // Cuerpos que conectan las concentraciones, alternando por encima y debajo del eje.
- const bridges=[{x:.32,y:-.035,w:.13,f:'rose'},{x:.43,y:.065,w:.115,f:'amber'},{x:.49,y:-.060,w:.16,f:'rose'},{x:.66,y:.025,w:.12,f:'green'},{x:.77,y:-.010,w:.105,f:'rose'}];
- bridges.forEach((b,k)=>{if(rnd(k+710)<.72)put('halo',b.x+(rnd(k+700)-.5)*.10,.5+b.y/r,b.w,b.f,{opacity:k===2?57:72,porosity:k%2?12:28,blur:10,blend:k===3?'multiply':'source-over'})});
- // Cuerpos medianos y cápsulas que atraviesan la dirección principal.
- centers.forEach((center,k)=>{
-  for(let j=0;j<3+Math.floor(rnd(k+820)*4);j++){const u=k*100+j,x=center.x+(rnd(u+120)-.5)*.24,y=center.y+(rnd(u+150)-.5)*.24/r;
-   const family=['rose','amber','green'][(j+k)%3],preset=j===3?'capsule':j===4?'pair':'halo';
-   put(preset,x,y,.055+rnd(u+180)*.075,family,{opacity:62+rnd(u+220)*28,blur:j===1?40:10,porosity:j===2?46:10,blend:j%3===0?'multiply':'source-over'});
-  }
-  put('capsule',center.x+.04,center.y+.045/r,.18,'green',{size:48,opacity:80,elongation:92,porosity:27,gradient:'linear'});
- });
- // Anillos finos, fragmentos y arcos: acentos discretos que dejan ver el fondo.
- put('ring',.70,.5-.105/r,.105,'#ff9c20',{ringWidth:2,porosity:22,opacity:90});
- put('arc',.32,.5+.11/r,.085,'#dce642',{arc:265,ringWidth:4,rotation:22,porosity:32});
- put('fragment',.81,.5+.06/r,.09,'rose',{arc:115,rotation:40,porosity:45,opacity:58});
- // Puntos y pequeños pares que se acumulan en núcleos y se dispersan hacia los extremos.
- const count=Math.round((45+density*1.1)*(.7+rnd(870)*.6));
- for(let j=0;j<count;j++){const k=1000+j,cluster=Math.floor(rnd(k)*3),center=centers[cluster];const a=rnd(k+300)*Math.PI*2,dist=Math.pow(rnd(k+600),.8),x=center.x+Math.cos(a)*dist*.17,y=center.y+Math.sin(a)*dist*.125/r;
-  const w=.0025+Math.pow(rnd(k+900),2.3)*.025,family=['#ff4c52','#f58bc3','#ffc21c','#dce642','#27633f'][Math.floor(rnd(k+1500)*5)];
-  put(j%19===0?'pair':'halo',x,y,w,family,{porosity:j%6===0?50:5,opacity:55+rnd(k+1200)*40,grain:18});
- }
- // Secuencias pequeñas con pausas; arcos radiales incompletos alrededor de dos centros.
- const axis1=addGroup('axis',.12+rnd(881)*.2,.5-.095/r,7+Math.floor(rnd(882)*9),1.1+rnd(883));axis1.angle=0;axis1.memberSize=.016+rnd(884)*.015;axis1.breaks=72;layoutGroup(axis1);
- if(rnd(885)>.3){const axis2=addGroup('axis',.65+rnd(886)*.2,.5+.10/r,7+Math.floor(rnd(887)*9),1+rnd(888));axis2.angle=0;axis2.memberSize=.018+rnd(889)*.015;axis2.breaks=60;layoutGroup(axis2)}
- const radial1=addGroup('radial',.25+rnd(890)*.2,.5+.045/r,7+Math.floor(rnd(891)*9),4+rnd(892)*4);radial1.sweep=150+rnd(893)*130;radial1.angle=18;radial1.memberSize=.021;layoutGroup(radial1);
- if(rnd(894)>.3){const radial2=addGroup('radial',.7+rnd(895)*.2,.5-.025/r,7+Math.floor(rnd(896)*9),4+rnd(897)*3);radial2.sweep=130+rnd(898)*120;radial2.angle=-125;radial2.memberSize=.018;layoutGroup(radial2)}
- // Envolventes desenfocadas con núcleo independiente, por detrás del texto.
- put('mold',.35,.5+.045/r,.15,'green',{filaments:70,core:72,blur:38,porosity:35,opacity:88});
- put('halo',.63,.5-.08/r,.14,'rose',{core:80,blur:90,porosity:14,opacity:84});
- const title=textItem('Mohos y levaduras',.47,.5,.46);items.push(title);
- // Unos pocos elementos cruzan los extremos de la cápsula y mantienen el texto despejado.
- put('halo',title.x-textWidth(title)/1520+.008,.5-.019/r,.036,'#f58bc3',{opacity:65,porosity:12});
- put('ring',title.x+textWidth(title)/1520-.005,.5+.017/r,.027,'#dce642',{ringWidth:8,opacity:60});
-  structureScale=100;structureAir=100;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}compositionLogic=$('compositionLogic').value||'field';if(compositionLogic!=='band')arrangeComposition(compositionLogic);const angle=compositionLogic==='band'?(r>1.05?90:r<.95?0:35):0,position=0;bandAngle=0;bandPosition=0;placeBand(angle,position);applyColorMix();fitWholeScene();pieceBaseline=null;selected=title.id;select(selected);status('Composición lista · elementos editables.');
+ timelineProgress=1;sceneSeed=semillaFija??Math.floor(Math.random()*1000000000);
+ compositionLogic=$('compositionLogic').value||'field';
+ ({items,groups,idCounter,groupCounter,bandAngle,bandPosition,selected}=composicionColonias.generar({
+  structure:compositionLogic,aspectRatio:ratio(),density,seed:sceneSeed,weights:colorWeights,
+  nextItemId:idCounter,nextGroupId:groupCounter,
+  ...(semillaFija===null?{}:{random:(n=>()=>hash(++n,91,semillaFija))(0)}),
+ }));
+ structureScale=100;structureAir=100;for(const id of ['structureScale','structureAir']){$(id).value=100;$(id+'Value').value='100%'}
+ syncBand();pieceBaseline=null;select(selected);status('Composición lista · elementos editables.');
 }
 function sprite(item,res){const key=JSON.stringify([item.style,res,item.softNotches,item.softContacts]);if(cache.has(key))return cache.get(key);const old=state;state={...item.style,transparent:true,opacity:100,blend:'source-over'};const c=document.createElement('canvas');const pad=Math.ceil(res*texturePaddingFraction(item));c.texturePadding=pad;try{singleRender(c,res,pad)}finally{state=old}
  if(item.softNotches?.length||item.softContacts?.length){const ctx=c.getContext('2d'),image=ctx.getImageData(0,0,c.width,c.height),data=image.data;for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){const i=(y*c.width+x)*4;if(!data[i+3])continue;const px=(x-pad)/res-.5,py=(y-pad)/res-.5;let alpha=1;for(const [nx,ny,angle,r] of item.softNotches||[]){const ux=Math.cos(angle),uy=Math.sin(angle),dx=px-nx,dy=py-ny,along=dx*ux+dy*uy,side=Math.abs(-dx*uy+dy*ux),distance=Math.hypot(Math.max(-along,0),side)-r;const grain=(hash(x,y,item.style.seed+931)-.5)*.045;alpha*=smooth((distance+grain+.035)/.085)}for(const [nx,ny,offset] of item.softContacts||[]){const distance=offset-(px*nx+py*ny);alpha*=smooth((distance+.012)/.028)}data[i+3]*=alpha}ctx.putImageData(image,0,0)}if(cache.size>350)cache.clear();cache.set(key,c);return c;}
@@ -347,9 +493,9 @@ function paintScene(target,width,guide=false,progress=1){const h=Math.round(widt
  if(guide&&active()){const targets=boxSelectionIds.length?items.filter(i=>boxSelectionIds.includes(i.id)):[active()];c.save();c.strokeStyle='#668947';c.lineWidth=1;c.setLineDash([4,5]);for(const item of targets){const b=bounds(item,width,h);c.strokeRect(b.x,b.y,b.w,b.h)}c.restore()}}
 schedule=function(){if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;if(mode==='piece'){paper.background=state.background;paper.transparent=state.transparent;paintScene(canvas,640,true,timelineProgress);$('name').textContent=`Pieza / ${items.length} elementos`;$('timeline').hidden=false}else{singleRender(canvas,760);$('timeline').hidden=true} $('art').classList.toggle('checker',state.transparent);$('art').style.backgroundColor=state.background;if(typeof updateDirectUI==='function')updateDirectUI();})};
 choose=function(name){if(mode==='single'){singleChoose(name);return}current=name;const item=newItem(name);containItem(item);items.push(item);select(item.id)};
-$('singleMode').onclick=()=>setMode('single');$('pieceMode').onclick=()=>setMode('piece');$('format').onchange=()=>{format=$('format').value;manualViewWidth=null;if(format==='custom')customRatio=Math.max(customRatio,minimumContentRatio());fit();schedule()};$('density').oninput=()=>{density=+$('density').value;$('densityValue').value=density};$('newPiece').onclick=generate;$('clearCanvas').onclick=()=>{if(!items.length)return;if(!confirm('¿Vaciar el lienzo? Guardá la receta antes si querés conservar la composición.'))return;items=[];groups=[];selected=null;pieceBaseline=null;cache.clear();timelinePlaying=false;timelineProgress=1;syncTimeline();select(null);status('Lienzo vacío.')};$('referencePlate').onclick=recreateReferencePlate;
+$('singleMode').onclick=()=>setMode('single');$('pieceMode').onclick=()=>setMode('piece');$('format').onchange=()=>{format=$('format').value;manualViewWidth=null;if(format==='custom')customRatio=Math.max(customRatio,minimumContentRatio());fit();schedule()};$('density').oninput=()=>{density=+$('density').value;$('densityValue').value=density};$('newPiece').onclick=generate;$('clearCanvas').onclick=()=>{if(!items.length)return;items=[];groups=[];selected=null;pieceBaseline=null;cache.clear();timelinePlaying=false;timelineProgress=1;syncTimeline();select(null);status('Lienzo vacío. Podés deshacerlo con Ctrl+Z.')};$('referencePlate').onclick=recreateReferencePlate;
 for(const [key,id]of [['green','mixGreen'],['yellow','mixYellow'],['rose','mixRose']])$(id).oninput=()=>{setColorMix(key,clamp(Math.round(Number($(id).value)||0),0,100));syncColorMixInputs()};
- $('layers').onchange=()=>{const chosen=[...$('layers').selectedOptions].map(o=>+o.value);boxSelectionIds=chosen;if(chosen.length>1){select(chosen.includes(selected)?selected:chosen[0]);for(const o of $('layers').options)o.selected=chosen.includes(+o.value)}else select(chosen[0]??null)};$('makeGroup').onclick=makeManualGroup;
+ $('layers').onchange=()=>{const chosen=[...$('layers').selectedOptions].map(o=>+o.value);boxSelectionIds=chosen;if(chosen.length>1){select(chosen.includes(selected)?selected:chosen[0],true);for(const o of $('layers').options)o.selected=chosen.includes(+o.value)}else select(chosen[0]??null)};$('makeGroup').onclick=makeManualGroup;
 $('itemWidth').oninput=()=>{if(active()?.type==='shape'){active().w=+$('itemWidth').value/100;/* El recorte se conserva al cambiar el tamaño. */$('itemWidth').value=active().w*100}$('widthValue').value=Math.round(+$('itemWidth').value)+'%';schedule()};
 
 const ctKeys=['Scale','Dot','Spacing','Variation','Blur','Grain','Opacity'];
@@ -364,8 +510,10 @@ const colonyAlphabet={
 };
 function colonyLetters(word){return [...word].map(ch=>{const key=ch==='Ñ'?ch:ch.normalize('NFD').replace(/[\u0300-\u036f]/g,'');const pattern=colonyAlphabet[key];if(!pattern)throw Error('Usá letras y espacios en el texto con colonias.');const dots=[];pattern.forEach((row,y)=>[...row].forEach((cell,x)=>{if(cell==='1')dots.push([x,y])}));return dots})}
 function buildColonyText(replace=false){const cfg=colonySettings();if(!cfg.word){status('Escribí una palabra.');return}let g=replace?groupFor(active()):null;if(!g?.colonyText)g=null;let letters;try{letters=colonyLetters(cfg.word)}catch(e){status(e.message);return}const count=letters.reduce((n,a)=>n+a.length,0);if(!count){status('Usá letras o números.');return}if(items.length-(g?.memberIds.length??0)+count>1200){status('La composición admite hasta 1200 elementos.');return}const cx=g?.cx??.5,cy=g?.cy??.5;if(g){const remove=new Set(g.memberIds);items=items.filter(i=>!remove.has(i.id));g.memberIds=[]}else{g={id:++groupCounter,type:'manual',cx,cy,angle:0,spacing:0,count:0,scatter:0,memberIds:[]};groups.push(g)}g.colonyText=cfg;const step=cfg.Scale/100*.8/Math.max(5,cfg.word.length*6-1),space=cfg.Spacing/100,seed=g.id*319;let n=0;for(const [letter,dots] of letters.entries())for(const [x,y] of dots){const jitter=cfg.Variation/100,dx=(hash(n,12,seed)-.5)*jitter,dy=(hash(n,13,seed)-.5)*jitter;const px=(letter*6+x-(cfg.word.length*6-2)/2)*step*space,py=(y-2)*step*space;const kinds=['halo','smoothcol','zoned','granular','ring'];const kind=cfg.module==='mixed'?kinds[Math.floor(hash(n,89,seed)*kinds.length)]:cfg.module;const item=newItem(kind,cx+px+dx*step,cy+(py+dy*step)/ratio(),step*cfg.Dot/100);let family=cfg.color;if(family==='mix'){const v=hash(n,71,seed)*100;family=v<colorWeights.green?'green':v<colorWeights.green+colorWeights.yellow?'yellow':'rose'}const palettes={rose:['#ff4c52','#f06779','#ed74a0','#f58bc3'],green:['#27633f','#6a983a','#dce642','#8a8e5c'],yellow:['#ffc21c','#ff9c20','#e8ae2f','#efcc6d']};const colors=colorFamilies[family]||colorFamilies.rose,tones=palettes[family]||palettes.rose,k=Math.floor(hash(n,53,seed)*tones.length),stops=cfg.colorMode==='solid'?[tones[k],tones[k],tones[k]]:cfg.colorMode==='varied'?[tones[k],tones[(k+1)%tones.length],tones[(k+2)%tones.length]]:colors;Object.assign(item.style,{size:100,c1:stops[0],c2:stops[1],c3:stops[2],blur:cfg.Blur,grain:cfg.Grain,opacity:cfg.Opacity,seed:seed+n});item.name='Colonia tipográfica';items.push(item);g.memberIds.push(item.id);n++}g.count=n;pieceBaseline=null;select(g.memberIds[0]);status('Palabra creada con '+n+' colonias editables.')}
+// Cambiar el panel edita la palabra elegida, la última de la pieza o crea la primera.
+function palabraEnVivo(){if(groupFor(active())?.colonyText){buildColonyText(true);return}const cfg=colonySettings();if(!cfg.word)return;const g=[...groups].reverse().find(g=>g.colonyText&&groupMembers(g).length);if(!g){buildColonyText(false);return}select(g.memberIds[0]);syncColonyControls(cfg);buildColonyText(true)}
 $('createColonyText').onclick=()=>buildColonyText(false);
-for(const id of ['colonyWord','ctColor','ctModule','ctColorMode',...ctKeys.map(k=>'ct'+k)])$(id).addEventListener('input',()=>{for(const k of ctKeys)$('ct'+k+'Value').value=$('ct'+k).value+(k==='Blur'?' px':'%');if(groupFor(active())?.colonyText)buildColonyText(true)});
+for(const id of ['colonyWord','ctColor','ctModule','ctColorMode',...ctKeys.map(k=>'ct'+k)])$(id).addEventListener('input',()=>{for(const k of ctKeys)$('ct'+k+'Value').value=$('ct'+k).value+(k==='Blur'?' px':'%');palabraEnVivo()});
 
 $('addText').onclick=()=>{let i=textItem('Nuevo texto',.5,.5);containItem(i);items.push(i);select(i.id)};
 $('textContent').oninput=()=>{if(active()?.type==='text'){active().text=$('textContent').value;list();schedule()}};
@@ -403,4 +551,3 @@ $('addAxis').onclick=()=>{const i=active(),g=addGroup('axis',i?.x??.5,i?.y??.5);
 $('addRadial').onclick=()=>{const i=active(),g=addGroup('radial',i?.x??.5,i?.y??.5);select(g.anchorId)};
 $('ungroup').onclick=()=>{const g=groupFor(active());if(!g)return;if(g.type!=='manual')for(const i of items)if(i.groupId===g.id)delete i.groupId;groups=groups.filter(v=>v!==g);select(selected);schedule()};
 $('format').value=format;$('compositionLogic').value=compositionLogic;syncBand();sync();setMode('piece');
-
