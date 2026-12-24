@@ -15,6 +15,10 @@ Abrí la página publicada o descargá estos archivos y abrí `index.html`.
 
 El modo Relaciones ya no forma parte de la interfaz; sus archivos se conservan como estudio anterior.
 
+## Palabra
+
+Cuarta ventana: arma palabras con colonias en un lienzo propio, con su historial y sus recetas. «Sumar a la composición» copia la palabra sobre la pieza de Composición.
+
 ## Modo Micro
 
 Tercer modo de trabajo, donde cada forma se elige por su dibujo. Genera campos microscópicos con células interpretativas (bastones, esferas, espirales, levaduras con brote, filamentos y esporas) en planos de foco. Lo lejano se ve más desenfocado y lo cercano, nítido. Color por grupo: rosa = bacterias, amarillo = levaduras, verde = mohos. Exporta PNG (con fondo transparente o recorte circular de lente), receta JSON y una página web que redibuja el campo en vivo. El código está en `micro.js`.
@@ -22,3 +26,5 @@ Tercer modo de trabajo, donde cada forma se elige por su dibujo. Genera campos m
 ## Créditos
 
 Proyecto universitario de Paco Sánchez. Gráficas generativas de elaboración propia.
+
+Tipografías de la interfaz: Source Sans 3 e IBM Plex Mono, con licencia SIL Open Font License (textos en `tipografias/`).

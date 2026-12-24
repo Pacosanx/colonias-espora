@@ -281,36 +281,35 @@ function microRender(target, W, H, P) {
   const css=document.createElement('style');css.textContent='.micro-group .color-mix-fields label.check{display:flex;justify-content:flex-start;gap:8px;margin:6px 0;font-size:12px}.micro-group legend label.check{display:flex;gap:8px;align-items:center}.micro-group input[type=checkbox]{width:auto;flex:none;margin:0}';document.head.append(css);
 
   // Botón de modo
-  const sw = $('singleMode').parentElement; sw.style.gridTemplateColumns = '1fr 1fr 1fr';
+  const sw = $('singleMode').parentElement;
   const btn = document.createElement('button'); btn.id = 'microMode'; btn.textContent = 'Micro'; btn.setAttribute('aria-pressed', 'false');
   btn.title = 'Campo microscópico: células en planos de foco'; sw.append(btn);
 
   // Panel izquierdo · células
   const left = document.createElement('section'); left.id = 'microTools'; left.hidden = true;
-  let html = '<h2>Campo micro</h2><p class="helper">Lo que no se ve a simple vista. Formas interpretativas: no identifican especies ni representan escala.</p>';
+  let html = '';
   for (const g of Object.keys(GROUP_LABELS)) {
-    html += `<fieldset class="color-mix micro-group"><legend><label class="check" style="margin:0"><input type="checkbox" data-group="${g}"> ${GROUP_LABELS[g]}</label></legend><div class="color-mix-fields">`;
+    html += `<fieldset class="color-mix micro-group"><legend><label class="check"><input type="checkbox" data-group="${g}"> ${GROUP_LABELS[g]}</label></legend><div class="color-mix-fields">`;
     for (const [f, label] of FORM_LABELS[g]) html += `<label class="celula"><input type="checkbox" data-form="${f}"><canvas width="128" height="128" data-celula="${f}" data-grupo="${g}"></canvas>${label}</label>`;
     html += '</div></fieldset>';
   }
-  html += '<div id="microRangesA"></div><button id="microNew" class="wide primary">Nuevo campo micro ↻</button>';
+  html += '<h3>Cantidad y tamaño</h3><div id="microRangesA"></div><button id="microNew" class="wide primary">Otra distribución</button>';
   html += '<p class="helper">Mismo campo, distinta disposición. Guardá la receta para volver a este resultado.</p>';
   left.innerHTML = html;
   $('creationPanel').children[0].after(left);
 
   // Panel derecho · foco, materia, fondo
   const right = document.createElement('section'); right.id = 'microOutput'; right.hidden = true;
-  right.innerHTML = `<h2>Foco y materia</h2><div id="microRangesB"></div>
+  right.innerHTML = `<h3 class="primero">Foco y materia</h3><div id="microRangesB"></div>
     <label>Interior de la célula<select id="microFill">
       <option value="fondo">Hacia el fondo</option><option value="oscuro">Hacia oscuro · Carbón</option><option value="vecino">Tono vecino de la familia</option>
       <option value="claro">Hacia crema</option><option value="vacio">Vacío · solo borde</option></select></label>
-    <h2 style="margin-top:24px">Fondo y formato</h2>
     <h3>Fondo</h3><div id="microFondos" class="swatches" role="group" aria-label="Fondo"></div><select id="microBg" hidden>
       <option value="#202c2e">Carbón</option><option value="#28180f">Pardo oscuro</option>
       <option value="#27633f">Verde profundo</option><option value="#6a983a">Verde</option><option value="#dce642">Lima</option><option value="#bd351d">Rojo óxido</option><option value="#ff4c52">Coral</option><option value="#e8ae2f">Oro</option><option value="#ffc21c">Ámbar</option><option value="#efcc6d">Oro pálido</option><option value="#f2f0e8">Papel</option>
       <option value="#fffbee">Crema</option><option value="#eee4cf">Hueso</option>
       <option value="transparent">Transparente</option></select>
-    <label>Formato<select id="microFormat">
+    <h3>Formato</h3><label>Proporción<select id="microFormat">
       <option value="landscape">Horizontal · 16:9 (pantalla)</option><option value="strip">Franja · 3:1</option>
       <option value="square">Cuadrado · 1:1</option><option value="portrait">Vertical · 4:5</option><option value="custom">Personalizado · píxeles</option></select></label>
     <div id="microDimensions" hidden><label>Ancho en píxeles <input type="number" id="microWidth" min="16" max="8192" step="1"></label><label>Alto en píxeles <input type="number" id="microHeight" min="16" max="8192" step="1"></label><p class="note">El PNG usa exactamente estos píxeles.</p></div>
@@ -451,9 +450,9 @@ dibujar(); addEventListener('resize', dibujar);
   }
 
   window.addEventListener('click', e => {
-    const t = e.target.closest?.('#export,#save,#open,#exportWeb,#singleMode,#pieceMode');
+    const t = e.target.closest?.('#export,#save,#open,#exportWeb,#singleMode,#pieceMode,#wordMode');
     if (!t || !on) return;
-    if (t.id === 'singleMode' || t.id === 'pieceMode') { leave(); return; }   // sigue hacia el cambio de modo normal
+    if (['singleMode', 'pieceMode', 'wordMode'].includes(t.id)) { leave(); return; }   // sigue hacia el cambio de modo normal
     e.stopImmediatePropagation(); e.preventDefault();
     if (t.id === 'export') exportPNG();
     else if (t.id === 'save') { download(new Blob([JSON.stringify(P, null, 2)], { type: 'application/json' }), `micro-receta-${P.seed}.json`); status('Receta micro descargada.'); }

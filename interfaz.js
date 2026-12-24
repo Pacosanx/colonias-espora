@@ -31,9 +31,21 @@
   function syncColors() {
     for (const b of paradas) { b.firstChild.style.background = state[b.dataset.parada]; b.setAttribute('aria-pressed', b.dataset.parada === parada); }
     for (const b of muestras) b.setAttribute('aria-pressed', b.dataset.color === state[parada]);
+    for (const b of el('fondos').children) b.setAttribute('aria-pressed', state.transparent ? b.dataset.color === '' : b.dataset.color === state.background);
   }
   for (const b of paradas) b.onclick = () => { parada = b.dataset.parada; syncColors(); };
   for (const b of muestras) b.onclick = () => { el(parada).value = b.dataset.color; el(parada).dispatchEvent(new Event('input', { bubbles: true })); syncColors(); };
+
+  // Fondo: las mismas muestras que Micro, sobre el selector y la casilla existentes.
+  for (const [color, nombre] of [...[...el('background').options].map(o => [o.value, o.textContent]), ['', 'Transparente']]) {
+    const b = document.createElement('button'); b.title = nombre; b.setAttribute('aria-label', nombre); b.dataset.color = color;
+    if (color) b.style.background = color; else b.className = 'transparente';
+    b.onclick = () => {
+      el('transparent').checked = !color; if (color) el('background').value = color;
+      for (const id of ['background', 'transparent']) el(id).dispatchEvent(new Event('input', { bubbles: true })); syncColors();
+    };
+    el('fondos').append(b);
+  }
 
   // ── Miniaturas ───────────────────────────────────────────────
   const pendientes = [...document.querySelectorAll('[data-preset]')];
@@ -51,12 +63,13 @@
 
   // ── Estado visible ───────────────────────────────────────────
   const modo = () => el('microMode').getAttribute('aria-pressed') === 'true' ? 'micro' : mode;
+  const mezcla = document.querySelector('#compositionTools .color-mix');
   function refresh() {
     const m = modo(), item = m === 'piece' ? active() : null, multi = m === 'piece' && boxSelectionIds.length > 1;
     const sel = m === 'single' ? 'shape' : multi ? 'multi' : item?.type ?? 'none', group = item && !multi ? groupFor(item) : null;
     const disponibles = sel === 'none' ? ['fondo'] : sel === 'multi' ? [] : [...(sel === 'text' ? ['texto'] : ['forma', 'color', 'textura']), ...(group ? ['grupo'] : []), ...(m === 'single' ? ['fondo'] : [])];
     const vista = disponibles.includes(insp) ? insp : disponibles[0] ?? 'nada';
-    Object.assign(body.dataset, { modo: m, sel, panel, insp: vista });
+    Object.assign(body.dataset, { ventana, modo: m, sel, panel, insp: vista });
     for (const b of document.querySelectorAll('[data-insp-tab]')) { b.hidden = !disponibles.includes(b.dataset.inspTab); b.setAttribute('aria-selected', b.dataset.inspTab === vista); }
     for (const b of document.querySelectorAll('[data-panel-tab]')) b.setAttribute('aria-selected', b.dataset.panelTab === panel);
     el('inspTabs').hidden = disponibles.length < 2;
@@ -64,7 +77,12 @@
     const forma = el('shape').selectedOptions[0]?.textContent;
     el('inspName').textContent = m === 'single' ? forma : multi ? `${boxSelectionIds.length} elementos` : item ? (item.type === 'text' ? item.text : item.name) : 'Lienzo';
     if (m === 'single') el('name').textContent = `Elemento / ${forma}`;
-    el('editWord').hidden = !group?.colonyText;
+    // El panel de la palabra acompaña a la ventana Palabra o a la palabra elegida en Composición.
+    const enPalabra = m === 'piece' && ventana === 'palabra', panelPalabra = el('colonyTextPanel'), lugar = enPalabra ? el('wordTools') : group?.colonyText ? el('groupTools') : null;
+    el('panelTitulo').textContent = enPalabra ? 'Palabra' : { piece: 'Composición', single: 'Elemento', micro: 'Micro' }[m];
+    panelPalabra.hidden = !lugar; if (lugar && panelPalabra.parentElement !== lugar) lugar === el('groupTools') ? el('groupName').after(panelPalabra) : lugar.append(panelPalabra);
+    if (enPalabra !== panelPalabra.contains(mezcla)) enPalabra ? row('ctColor').after(mezcla) : el('newPiece').before(mezcla);
+    for (const [id, v] of [['pieceMode', m === 'piece' && !enPalabra], ['wordMode', enPalabra]]) if (el(id).getAttribute('aria-pressed') !== String(v)) el(id).setAttribute('aria-pressed', v);
     for (const b of document.querySelectorAll('[data-preset]')) b.setAttribute('aria-pressed', m === 'single' && b.dataset.preset === current);
     el('undo').disabled = pasos.length < 2; el('redo').disabled = !rehacer.length;
     syncColors();
@@ -72,7 +90,6 @@
   for (const b of document.querySelectorAll('[data-insp-tab]')) b.onclick = () => { insp = b.dataset.inspTab; refresh(); el('editPanel').scrollTop = 0; };
   for (const b of document.querySelectorAll('[data-panel-tab]')) b.onclick = () => { panel = b.dataset.panelTab; refresh(); el('creationPanel').scrollTop = 0; };
   el('toCanvas').onclick = () => select(null);
-  el('editWord').onclick = () => { panel = 'agregar'; refresh(); el('colonyTextPanel').open = true; el('colonyTextPanel').scrollIntoView({ block: 'start' }); el('colonyWord').focus(); };
   el('shape').addEventListener('input', refresh);
 
   // ── Deshacer y rehacer (Composición) ─────────────────────────
@@ -103,6 +120,49 @@
   window.addEventListener('pointerdown', () => { apretado = true; }, true);
   for (const n of ['pointerup', 'pointercancel']) window.addEventListener(n, () => { apretado = false; }, true);
 
+  // ── Ventana Palabra ──────────────────────────────────────────
+  // Composición y Palabra tienen escena e historial propios: cambiar de ventana guarda una y trae la otra.
+  const escenas = {};
+  function cambiarEscena(destino) {
+    if (ventana === destino) return;
+    registrar(); escenas[ventana] = { foto: foto(), pasos: [...pasos], rehacer: [...rehacer] };
+    const e = escenas[destino]; ventana = destino; mode = 'piece'; insp = 'forma'; selected = null; boxSelectionIds = [];
+    pasos.splice(0, Infinity, ...e?.pasos ?? []); rehacer.splice(0, Infinity, ...e?.rehacer ?? []);
+    if (e) { aplicar(e.foto); return; }
+    items = []; groups = []; origen = null; format = 'landscape'; manualViewWidth = null; pieceBaseline = null;
+    structureScale = structureAir = 100; bandAngle = bandPosition = 0; paper = { ...paper };
+    aplicar(foto());
+  }
+  function abrirVentana(destino) {
+    cambiarEscena(destino);
+    if (destino === 'palabra' && !items.length) { mode = 'piece'; buildColonyText(false); if (items.length) select(null); status(''); }
+    if (items.length || destino === 'piece') setMode('piece'); else { mode = 'piece'; items = []; select(null); }
+    refresh(); fit(); schedule();
+  }
+  el('microMode').after(el('wordMode'));
+  el('pieceMode').onclick = () => abrirVentana('piece');
+  el('wordMode').onclick = () => abrirVentana('palabra');
+  // Mientras se escribe se respetan el cursor y los espacios; con una sola palabra no queda ninguna colonia elegida.
+  const palabraAnterior = palabraEnVivo; palabraEnVivo = function () {
+    const campo = el('colonyWord'), texto = campo.value, cursor = campo.selectionStart; palabraAnterior();
+    if (ventana === 'palabra' && groups.filter(g => g.colonyText).length < 2) select(null);
+    if (campo.value !== texto) campo.value = texto; if (document.activeElement === campo) campo.setSelectionRange(cursor, cursor);
+    if (el('status').textContent.startsWith('Palabra creada')) status('');
+  };
+  el('wordToPiece').onclick = () => {
+    if (!items.length) return; const copia = JSON.parse(JSON.stringify({ items, groups })), alto = ratio(); cambiarEscena('piece');
+    if (items.length + copia.items.length > 1200) { cambiarEscena('palabra'); status('La composición admite hasta 1200 elementos.'); return; }
+    const ids = new Map(), y = v => .5 + (v - .5) * alto / ratio();
+    for (const i of copia.items) { ids.set(i.id, ++idCounter); i.id = idCounter; i.y = y(i.y); items.push(i); }
+    for (const g of copia.groups) { g.id = ++groupCounter; g.cy = y(g.cy); g.memberIds = g.memberIds.map(id => ids.get(id)); groups.push(g); }
+    pieceBaseline = null; insp = 'grupo'; setMode('piece'); select(copia.items[0].id); fit(); status('Palabra sumada a la composición.');
+  };
+  // Cada receta se abre en la ventana donde se guardó.
+  const abrirReceta = el('file').onchange; el('file').onchange = async () => {
+    try { const r = JSON.parse(await el('file').files[0].text()); if (r.version === 2 && Array.isArray(r.items)) cambiarEscena(r.ventana === 'palabra' ? 'palabra' : 'piece'); } catch { /* el error lo informa la función original */ }
+    await abrirReceta(); refresh();
+  };
+
   // ── Enlaces con las funciones existentes ─────────────────────
   const selectAnterior = select; select = function (...a) { selectAnterior(...a); refresh(); };
   const scheduleAnterior = schedule; schedule = function () { scheduleAnterior(); anotar(); };
@@ -132,6 +192,7 @@
   function enVivo(que) { if (pendiente !== 'regenerar') pendiente = que; if (!cuadro) cuadro = setTimeout(actualizar, 16); }
   function actualizar() {
     const que = pendiente; cuadro = 0; pendiente = ''; if (modo() !== 'piece') return;
+    if (ventana === 'palabra') { palabraEnVivo(); return; }
     const intacta = origen?.huella === huella();
     // El color de una pieza editada o de un ejemplo se cambia sin rehacer la composición.
     if (que === 'color' && !(intacta && origen.tipo === 'estructura')) { applyColorMix(); pieceBaseline = null; select(selected); return; }
