@@ -9,7 +9,7 @@ Herramienta web para crear composiciones gráficas inspiradas en colonias de hon
 Abrí la página publicada o descargá estos archivos y abrí `index.html`.
 
 - **Generar:** estructura, densidad y proporción de color se aplican en vivo. «Otra distribución» crea una variante nueva. También hay 16 placas de ejemplo.
-- **Agregar y Capas:** formas, conjuntos y textos, con la imagen de cada elemento.
+- **Agregar y Capas:** formas y conjuntos, con la imagen de cada elemento.
 - **Propiedades (derecha):** muestran solo lo que afecta al elemento elegido o al lienzo.
 - **Archivo:** deshacer y rehacer, abrir y guardar recetas, y exportar PNG, video o código para web.
 

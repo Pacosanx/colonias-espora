@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Colonias — laboratorio gráfico</title>
-  <link rel="stylesheet" href="interfaz.css?v=20261222">
+  <link rel="stylesheet" href="interfaz.css?v=20261223">
   <link rel="preconnect" href="https://api.fontshare.com"><link rel="preconnect" href="https://cdn.fontshare.com" crossorigin><link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=sentient@400,500,600&display=swap">
 </head>
 <body data-modo="piece" data-panel="generar" data-insp="fondo" data-sel="none">
@@ -28,7 +28,7 @@
   </div>
   <div id="ayuda" class="capa-flotante" popover>
     <p id="canvasHelp"></p>
-    <dl class="solo-pieza"><dt>Arrastrar</dt><dd>mover; desde un vacío, seleccionar varios</dd><dt>Alt + clic</dt><dd>elegir la forma de atrás</dd><dt>Doble clic</dt><dd>editar un texto</dd><dt>Supr</dt><dd>eliminar la selección</dd><dt>Ctrl + D</dt><dd>duplicar</dd><dt>Ctrl + Z</dt><dd>deshacer</dd><dt>Esc</dt><dd>volver al lienzo</dd></dl>
+    <dl class="solo-pieza"><dt>Arrastrar</dt><dd>mover; desde un vacío, seleccionar varios</dd><dt>Alt + clic</dt><dd>elegir la forma de atrás</dd><dt>Supr</dt><dd>eliminar la selección</dd><dt>Ctrl + D</dt><dd>duplicar</dd><dt>Ctrl + Z</dt><dd>deshacer</dd><dt>Esc</dt><dd>volver al lienzo</dd></dl>
   </div>
   <main>
     <aside id="creationPanel" aria-label="Crear">
@@ -58,8 +58,7 @@
         <h2 id="addHeading">Añadir elementos</h2><p id="addHelp" hidden></p>
         <h3>Formas básicas</h3><div class="galeria"><button data-preset="halo">Halo</button><button data-preset="capsule">Cápsula</button><button data-preset="pair">Pareja</button><button data-preset="ring">Anillo</button><button data-preset="arc">Arco</button><button data-preset="fragment">Fragmento</button><button data-preset="mold">Filamentos</button><button data-preset="band">Banda</button></div>
         <h3 title="Rasgos observables; no identifican especies">Colonias</h3><div class="galeria"><button data-preset="smoothcol">Lisa</button><button data-preset="wrinkled">Plegada</button><button data-preset="zoned">Zonada</button><button data-preset="rimmed">Aureolada</button><button data-preset="spotted">Con manchas</button><button data-preset="cotton">Algodonada</button><button data-preset="hairy">Peluda</button><button data-preset="branching">Ramificada</button><button data-preset="granular">Granular</button><button data-preset="fan">Unilateral</button><button data-preset="patchy">Pigmentos</button></div>
-        <div id="groupAddTools"><h3>Conjuntos</h3><div class="presets"><button id="addAxis">Secuencia axial</button><button id="addRadial">Grupo radial</button></div><h3>Texto</h3></div>
-        <button id="addText" class="wide">Añadir texto</button>
+        <div id="groupAddTools"><h3>Conjuntos</h3><div class="presets"><button id="addAxis">Secuencia axial</button><button id="addRadial">Grupo radial</button></div></div>
         <details id="colonyTextPanel"><summary>Texto con colonias</summary><label>Palabra <input id="colonyWord" type="text" maxlength="24" value="ESPORA" style="text-transform:uppercase"></label><label><span>Tamaño del conjunto <output id="ctScaleValue">70%</output></span><input id="ctScale" type="range" min="20" max="120" value="70"></label><label><span>Tamaño de círculos <output id="ctDotValue">150%</output></span><input id="ctDot" type="range" min="50" max="200" value="150"></label><label><span>Separación <output id="ctSpacingValue">100%</output></span><input id="ctSpacing" type="range" min="70" max="150" value="100"></label><label>Tipo de módulo <select id="ctModule"><option value="halo">Halo</option><option value="smoothcol">Colonia lisa</option><option value="zoned">Colonia zonada</option><option value="granular">Colonia granular</option><option value="ring">Anillo</option><option value="mixed">Mezcla de módulos</option></select></label><label>Tratamiento del color <select id="ctColorMode"><option value="gradient">Gradiente</option><option value="solid">Tonos plenos variados</option><option value="varied">Gradientes variados</option></select></label><label>Color <select id="ctColor"><option value="mix">Proporción de color</option><option value="green">Verdes</option><option value="yellow">Amarillos</option><option value="rose">Rosas / rojos</option></select></label><label><span>Variación <output id="ctVariationValue">0%</output></span><input id="ctVariation" type="range" min="0" max="60" value="0"></label><label><span>Blur <output id="ctBlurValue">10 px</output></span><input id="ctBlur" type="range" min="0" max="100" value="10"></label><label><span>Grano <output id="ctGrainValue">20%</output></span><input id="ctGrain" type="range" min="0" max="100" value="20"></label><label><span>Opacidad <output id="ctOpacityValue">90%</output></span><input id="ctOpacity" type="range" min="0" max="100" value="90"></label><button id="createColonyText" class="wide">Añadir otra palabra</button><p class="helper">Seleccioná una colonia de la palabra para editar el conjunto. Desagrupá para modificar cada colonia.</p></details>
       </section>
       <section id="layersPanel">
@@ -71,7 +70,7 @@
     </aside>
     <div class="stage">
       <div class="stagebar"><span id="name">Pieza</span><span id="modeTag" hidden></span><button class="icono" popovertarget="ayuda" title="Ayuda y atajos" aria-label="Ayuda y atajos">?</button></div>
-      <div class="workspace"><div class="art" id="art"><canvas id="canvas" width="760" height="760" tabindex="0" aria-label="Lienzo editable. Seleccioná y arrastrá un elemento; doble clic sobre un texto para editarlo."></canvas><input id="inlineText" class="inline-text" type="text" maxlength="100" aria-label="Editar texto en la pieza" hidden><div id="resizeHandles" hidden></div><div id="selectionMarquee" aria-hidden="true"></div></div></div>
+      <div class="workspace"><div class="art" id="art"><canvas id="canvas" width="760" height="760" tabindex="0" aria-label="Lienzo editable. Seleccioná y arrastrá un elemento."></canvas><input id="inlineText" class="inline-text" type="text" maxlength="100" aria-label="Editar texto en la pieza" hidden><div id="resizeHandles" hidden></div><div id="selectionMarquee" aria-hidden="true"></div></div></div>
       <div id="timeline" class="timeline" hidden title="Recorrido gráfico; al 100% es la composición terminada"><button id="playTimeline" class="icono" aria-label="Reproducir animación">▶</button><label for="timelinePosition">Crecimiento</label><input id="timelinePosition" type="range" min="0" max="1000" value="1000"><output id="timelineValue">100%</output></div>
       <span id="status" role="status" aria-live="polite"></span>
     </div>
@@ -132,7 +131,7 @@
     </aside>
   </main>
   <input type="file" id="file" accept="application/json,.json" hidden>
-  <script src="app.js?v=20261222"></script><script src="renderer.js?v=20261222"></script><script src="composition-generator.js?v=20261222"></script><script src="composition.js?v=20261222"></script><script src="direct-edit.js?v=20261222"></script><script src="web-export.js?v=20261222"></script>
-  <script src="micro.js?v=20261222"></script><script src="numeric-edit.js?v=20261222"></script><script src="interfaz.js?v=20261222"></script>
+  <script src="app.js?v=20261223"></script><script src="renderer.js?v=20261223"></script><script src="composition-generator.js?v=20261223"></script><script src="composition.js?v=20261223"></script><script src="direct-edit.js?v=20261223"></script><script src="web-export.js?v=20261223"></script>
+  <script src="micro.js?v=20261223"></script><script src="numeric-edit.js?v=20261223"></script><script src="interfaz.js?v=20261223"></script>
 </body>
 </html>

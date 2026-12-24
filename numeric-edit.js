@@ -11,4 +11,4 @@ for(const output of document.querySelectorAll('output')){
 }
 // Una edición directa inicia una nueva referencia para los controles generales.
 for(const eventName of ['input','change'])document.addEventListener(eventName,event=>{if(!event.target.closest('#compositionTools,#canvasTools')||event.target.id==='format')pieceBaseline=null;},{capture:true});
-document.addEventListener('click',event=>{const button=event.target.closest('button');if(button&&(button.dataset.preset||['duplicate','delete','addText','addAxis','addRadial','ungroup','reset'].includes(button.id)))pieceBaseline=null;},{capture:true});
+document.addEventListener('click',event=>{const button=event.target.closest('button');if(button&&(button.dataset.preset||['duplicate','delete','addAxis','addRadial','ungroup','reset'].includes(button.id)))pieceBaseline=null;},{capture:true});
